@@ -16,7 +16,7 @@ const AppDataSource = new DataSource({
   password: process.env.DB_PASSWORD,
   database: process.env.DB_DATABASE,
   entities: [Region, RegionMapping],
-  synchronize: true, // 시드 실행 시에만 true — 테이블 자동 생성
+  synchronize: false,
 });
 
 async function seed() {
