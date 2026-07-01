@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { SessionsModule } from './sessions/sessions.module';
 import { RegionModule } from './region/region.module';
 
 @Module({
@@ -21,6 +22,7 @@ import { RegionModule } from './region/region.module';
         logging: config.get('NODE_ENV') === 'development',
       }),
     }),
+    SessionsModule,
     RegionModule,
   ],
 })

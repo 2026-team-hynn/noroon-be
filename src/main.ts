@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 async function bootstrap() {
@@ -11,6 +11,13 @@ async function bootstrap() {
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
+      exceptionFactory: () =>
+        new BadRequestException({
+          error: {
+            code: 'INVALID_INPUT',
+            message: '입력값이 올바르지 않습니다.',
+          },
+        }),
     }),
   );
 
@@ -28,4 +35,4 @@ async function bootstrap() {
   console.log('Server running on http://localhost:4000');
   console.log('Swagger: http://localhost:4000/api-docs');
 }
-bootstrap();
+void bootstrap();

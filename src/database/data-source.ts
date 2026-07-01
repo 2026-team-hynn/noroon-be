@@ -1,0 +1,35 @@
+import 'reflect-metadata';
+import * as dotenv from 'dotenv';
+import { DataSource } from 'typeorm';
+import { RegionMapping } from '../region/entities/region-mapping.entity';
+import { RegionSummary } from '../region/entities/region-summary.entity';
+import { Region } from '../region/entities/region.entity';
+import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
+import { RecommendationRequestLog } from '../recommendations/entities/recommendation-request-log.entity';
+import { RecommendationResultCache } from '../recommendations/entities/recommendation-result-cache.entity';
+import { Session } from '../sessions/entities/session.entity';
+
+dotenv.config();
+
+const port = Number(process.env.DB_PORT ?? 3306);
+
+export default new DataSource({
+  type: 'mysql',
+  host: process.env.DB_HOST,
+  port,
+  username: process.env.DB_USERNAME,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_DATABASE,
+  entities: [
+    Region,
+    RegionMapping,
+    RegionSummary,
+    Session,
+    RecommendationRequestLog,
+    RecommendationResultCache,
+    ComparisonLog,
+  ],
+  migrations: ['src/database/migrations/*.ts'],
+  synchronize: false,
+  logging: process.env.NODE_ENV === 'development',
+});
