@@ -5,6 +5,7 @@ import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Region } from '../region/entities/region.entity';
 import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
+import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { RecommendationRequestLog } from '../recommendations/entities/recommendation-request-log.entity';
 import { RecommendationResultCache } from '../recommendations/entities/recommendation-result-cache.entity';
 import { Session } from '../sessions/entities/session.entity';
@@ -25,6 +26,7 @@ export default new DataSource({
     RegionMapping,
     RegionSummary,
     Session,
+    Onboarding,
     RecommendationRequestLog,
     RecommendationResultCache,
     ComparisonLog,
