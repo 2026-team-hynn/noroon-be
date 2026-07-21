@@ -1,6 +1,6 @@
-import { BadRequestException } from '@nestjs/common';
+import { InternalServerErrorException } from '@nestjs/common';
 import { Repository } from 'typeorm';
-import { HousingType, Session } from './entities/session.entity';
+import { Session } from './entities/session.entity';
 import { SessionsService } from './sessions.service';
 
 describe('SessionsService', () => {
@@ -20,42 +20,24 @@ describe('SessionsService', () => {
     const createdAt = new Date('2026-05-01T12:00:00.000Z');
     const session = {
       sessionId: '550e8400-e29b-41d4-a716-446655440000',
-      housingType: HousingType.ONE_ROOM,
-      monthlyRentMin: 30,
-      monthlyRentMax: 60,
       createdAt,
     } as Session;
 
     sessionsRepository.create.mockReturnValue(session);
     sessionsRepository.save.mockResolvedValue(session);
 
-    await expect(
-      service.createSession({
-        housing_type: HousingType.ONE_ROOM,
-        monthly_rent_range: {
-          min: 30,
-          max: 60,
-        },
-      }),
-    ).resolves.toEqual({
+    await expect(service.createSession()).resolves.toEqual({
       session_id: '550e8400-e29b-41d4-a716-446655440000',
-      housing_type: HousingType.ONE_ROOM,
-      monthly_rent_range: {
-        min: 30,
-        max: 60,
-      },
       created_at: '2026-05-01T12:00:00.000Z',
     });
   });
 
-  it('throws INVALID_INPUT when monthly rent min is greater than max', async () => {
-    await expect(
-      service.createSession({
-        monthly_rent_range: {
-          min: 70,
-          max: 60,
-        },
-      }),
-    ).rejects.toThrow(BadRequestException);
+  it('throws SESSION_CREATE_FAILED when session save fails', async () => {
+    sessionsRepository.create.mockReturnValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+    } as Session);
+    sessionsRepository.save.mockRejectedValue(new Error('save failed'));
+
+    await expect(service.createSession()).rejects.toThrow(InternalServerErrorException);
   });
 });

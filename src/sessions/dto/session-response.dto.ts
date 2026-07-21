@@ -1,6 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { HousingType } from '../entities/session.entity';
-import { MonthlyRentRangeDto } from './monthly-rent-range.dto';
+import { ApiProperty } from '@nestjs/swagger';
 
 export class SessionResponseDto {
   @ApiProperty({
@@ -8,24 +6,6 @@ export class SessionResponseDto {
     description: '비로그인 사용자 세션 ID',
   })
   session_id: string;
-
-  @ApiPropertyOptional({
-    example: HousingType.ONE_ROOM,
-    description: '희망 주거 형태',
-    enum: HousingType,
-  })
-  housing_type: HousingType | null;
-
-  @ApiPropertyOptional({
-    example: {
-      min: 30,
-      max: 60,
-    },
-    description: '희망 월세 범위',
-    type: MonthlyRentRangeDto,
-    nullable: true,
-  })
-  monthly_rent_range: MonthlyRentRangeDto | null;
 
   @ApiProperty({
     example: '2026-05-01T12:00:00Z',

@@ -1,7 +1,7 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import {
-  ApiBadRequestResponse,
   ApiBody,
+  ApiInternalServerErrorResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -24,11 +24,11 @@ export class SessionsController {
     description: '비로그인 사용자 세션 생성 성공',
     type: SessionResponseDto,
   })
-  @ApiBadRequestResponse({
-    description: '입력값 검증 실패',
+  @ApiInternalServerErrorResponse({
+    description: '세션 생성 실패',
     type: ErrorResponseDto,
   })
-  createSession(@Body() dto: CreateSessionDto): Promise<SessionResponseDto> {
-    return this.sessionsService.createSession(dto);
+  createSession(): Promise<SessionResponseDto> {
+    return this.sessionsService.createSession();
   }
 }

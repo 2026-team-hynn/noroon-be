@@ -2,13 +2,13 @@ import { ApiProperty } from '@nestjs/swagger';
 
 class ErrorDetailDto {
   @ApiProperty({
-    example: 'INVALID_INPUT',
+    example: 'SESSION_CREATE_FAILED',
     description: '에러 코드',
   })
   code: string;
 
   @ApiProperty({
-    example: '입력값이 올바르지 않습니다.',
+    example: '세션 생성에 실패했습니다.',
     description: '에러 메시지',
   })
   message: string;
