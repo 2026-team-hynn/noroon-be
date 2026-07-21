@@ -40,9 +40,6 @@ export class CreateNoroonBaseTables20260702000000 implements MigrationInterface 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS anonymous_session (
         session_id char(36) NOT NULL,
-        housing_type enum('one_room', 'officetel', 'apartment') NULL,
-        monthly_rent_min float NULL,
-        monthly_rent_max float NULL,
         created_at timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
         updated_at timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
         PRIMARY KEY (session_id)
