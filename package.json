@@ -22,7 +22,8 @@
     "migration:run": "yarn typeorm migration:run",
     "migration:revert": "yarn typeorm migration:revert",
     "migration:show": "yarn typeorm migration:show",
-    "seed:region": "ts-node -r tsconfig-paths/register src/scripts/seed-region.ts"
+    "seed:region": "ts-node -r tsconfig-paths/register src/scripts/seed-region.ts",
+    "seed:station": "ts-node -r tsconfig-paths/register src/scripts/seed-station.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
