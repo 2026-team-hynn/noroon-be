@@ -9,6 +9,7 @@ import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { RecommendationRequestLog } from '../recommendations/entities/recommendation-request-log.entity';
 import { RecommendationResultCache } from '../recommendations/entities/recommendation-result-cache.entity';
 import { Session } from '../sessions/entities/session.entity';
+import { Station } from '../stations/entities/station.entity';
 
 dotenv.config();
 
@@ -30,6 +31,7 @@ export default new DataSource({
     RecommendationRequestLog,
     RecommendationResultCache,
     ComparisonLog,
+    Station,
   ],
   migrations: ['src/database/migrations/*.ts'],
   synchronize: false,
