@@ -28,6 +28,12 @@ export class Region {
   @Column({ name: 'sido_name', type: 'varchar', length: 100, nullable: true })
   sidoName: string | null;
 
+  @Column({ name: 'center_lat', type: 'decimal', precision: 10, scale: 7, nullable: true })
+  centerLat: string | null;
+
+  @Column({ name: 'center_lng', type: 'decimal', precision: 10, scale: 7, nullable: true })
+  centerLng: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

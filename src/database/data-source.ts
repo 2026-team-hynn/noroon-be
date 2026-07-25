@@ -3,6 +3,7 @@ import * as dotenv from 'dotenv';
 import { DataSource } from 'typeorm';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
+import { RegionBoundary } from '../region/entities/region-boundary.entity';
 import { Region } from '../region/entities/region.entity';
 import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
@@ -24,6 +25,7 @@ export default new DataSource({
   database: process.env.DB_DATABASE,
   entities: [
     Region,
+    RegionBoundary,
     RegionMapping,
     RegionSummary,
     Session,
