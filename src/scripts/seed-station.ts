@@ -7,20 +7,20 @@ import { parse } from 'csv-parse/sync';
 import { DataSource } from 'typeorm';
 import { Station } from '../stations/entities/station.entity';
 
-interface StationCsvRow {
-  역사_ID: string;
-  역사명: string;
-  호선: string;
-  위도: string;
-  경도: string;
-}
-
 interface StationSeedRow {
   stationId: string;
   stationName: string;
   lines: string[];
   lat: string | null;
   lng: string | null;
+}
+
+interface StationMasterRow {
+  stationId: string;
+  stationName: string;
+  line: string;
+  lat: string;
+  lng: string;
 }
 
 dotenv.config();
@@ -40,18 +40,20 @@ function parseStations(): StationSeedRow[] {
   const filePath = path.join(process.cwd(), 'data', '서울시_역사마스터_정보.csv');
   const buffer = fs.readFileSync(filePath);
   const content = iconv.decode(buffer, 'cp949');
-  const rows = parse(content, {
-    columns: true,
+  const rows: StationMasterRow[] = parse(content, {
+    columns: ['stationId', 'stationName', 'line', 'lat', 'lng'],
+    from_line: 2,
     skip_empty_lines: true,
     trim: true,
-  }) as StationCsvRow[];
+  });
 
-  const stationMap = new Map<string, StationCsvRow[]>();
+  const stationMap = new Map<string, StationMasterRow[]>();
 
   for (const row of rows) {
-    const stationName = normalizeStationName(row.역사명);
+    const stationName = normalizeStationName(String(row.stationName ?? ''));
+    const line = String(row.line ?? '');
 
-    if (!stationName || !row.호선) {
+    if (!stationName || !line) {
       continue;
     }
 
@@ -61,16 +63,16 @@ function parseStations(): StationSeedRow[] {
   }
 
   return Array.from(stationMap.entries()).map(([stationName, stationRows]) => {
-    const sortedRows = [...stationRows].sort((a, b) => a.역사_ID.localeCompare(b.역사_ID));
+    const sortedRows = [...stationRows].sort((a, b) => a.stationId.localeCompare(b.stationId));
     const representative = sortedRows[0];
-    const lines = Array.from(new Set(sortedRows.map((row) => row.호선))).sort();
+    const lines = Array.from(new Set(sortedRows.map((row) => row.line))).sort();
 
     return {
-      stationId: `station_${representative.역사_ID}`,
+      stationId: `station_${representative.stationId}`,
       stationName,
       lines,
-      lat: representative.위도 || null,
-      lng: representative.경도 || null,
+      lat: representative.lat || null,
+      lng: representative.lng || null,
     };
   });
 }
