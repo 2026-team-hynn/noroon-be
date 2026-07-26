@@ -1,5 +1,11 @@
 import { Body, Controller, Delete, Get, Post, Query } from '@nestjs/common';
-import { ApiBadRequestResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ErrorResponseDto } from '../map/dto/error-response.dto';
 import {
   DeleteRecentRegionSearchDto,
@@ -34,7 +40,7 @@ export class SearchRegionsController {
 
   @Post('recent')
   @ApiOperation({ summary: '최근 지역 검색어 저장' })
-  @ApiOkResponse({
+  @ApiCreatedResponse({
     description: '최근 지역 검색어 저장 성공',
     type: RegionSearchMessageResponseDto,
   })
