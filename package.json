@@ -25,6 +25,7 @@
     "seed:region": "ts-node -r tsconfig-paths/register src/scripts/seed-region.ts",
     "seed:region-boundaries": "ts-node -r tsconfig-paths/register src/scripts/seed-region-boundaries.ts",
     "seed:region-centers": "ts-node -r tsconfig-paths/register src/scripts/seed-region-centers.ts",
+    "seed:station-region-mapping": "ts-node -r tsconfig-paths/register src/scripts/seed-station-region-mapping.ts",
     "seed:station": "ts-node -r tsconfig-paths/register src/scripts/seed-station.ts"
   },
   "dependencies": {

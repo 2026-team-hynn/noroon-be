@@ -4,6 +4,8 @@ import { DataSource } from 'typeorm';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { RegionBoundary } from '../region/entities/region-boundary.entity';
+import { SearchKeywordLog } from '../region/entities/search-keyword-log.entity';
+import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Region } from '../region/entities/region.entity';
 import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
@@ -28,6 +30,8 @@ export default new DataSource({
     RegionBoundary,
     RegionMapping,
     RegionSummary,
+    SearchKeywordLog,
+    StationRegionMapping,
     Session,
     Onboarding,
     RecommendationRequestLog,
