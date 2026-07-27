@@ -506,3 +506,232 @@ export class RegionDetailResponseDto {
   })
   similar_regions: RegionDetailSimilarGroupsResponseDto;
 }
+
+export class RegionAnalysisPercentileResponseDto {
+  @ApiProperty({
+    example: 'top',
+    description: '상위/하위 방향',
+    enum: ['top', 'bottom'],
+  })
+  direction: 'top' | 'bottom';
+
+  @ApiProperty({ example: 26, description: '상위/하위 퍼센트' })
+  percent: number;
+}
+
+export class RegionAnalysisComparisonResponseDto {
+  @ApiPropertyOptional({
+    example: 70,
+    description: '해당 법정동 점수',
+    nullable: true,
+  })
+  region_average: number | null;
+
+  @ApiPropertyOptional({
+    example: 62,
+    description: '해당 시군구 평균 점수',
+    nullable: true,
+  })
+  sigungu_average: number | null;
+
+  @ApiPropertyOptional({
+    example: 81,
+    description: '서울시 평균 점수',
+    nullable: true,
+  })
+  sido_average: number | null;
+}
+
+export class RegionAnalysisMetricResponseDto {
+  @ApiProperty({ example: '소음 민원 건수', description: '지표명' })
+  name: string;
+
+  @ApiPropertyOptional({
+    example: '건/년',
+    description: '지표 단위',
+    nullable: true,
+  })
+  unit: string | null;
+
+  @ApiPropertyOptional({
+    example: 124,
+    description: '지표 값',
+    nullable: true,
+  })
+  value: number | string | null;
+
+  @ApiPropertyOptional({
+    description: '지표 상위/하위 퍼센트',
+    type: RegionAnalysisPercentileResponseDto,
+    nullable: true,
+  })
+  percentile: RegionAnalysisPercentileResponseDto | null;
+
+  @ApiPropertyOptional({
+    example: 'noise_complaint_count',
+    description: '도움말/툴팁 연결 키',
+    nullable: true,
+  })
+  tooltip_key: string | null;
+
+  @ApiPropertyOptional({
+    example: '소음 민원 발생 정도를 나타내는 지표입니다.',
+    description: '지표 설명',
+    nullable: true,
+  })
+  description: string | null;
+}
+
+export class RegionAnalysisSummaryResponseDto {
+  @ApiPropertyOptional({
+    example:
+      '심야 민원 비율이 서울 평균 대비 낮아 야간 생활 소음은 양호하나, 교통 소음 민원은 상위권입니다.',
+    description: '카테고리 분석 설명 문장',
+    nullable: true,
+  })
+  description: string | null;
+}
+
+export class RegionAnalysisDemographicItemResponseDto {
+  @ApiProperty({ example: '30-40대', description: '인구특성 항목명' })
+  label: string;
+
+  @ApiPropertyOptional({
+    example: 34.2,
+    description: '비율',
+    nullable: true,
+  })
+  ratio: number | null;
+}
+
+export class RegionAnalysisDemographicsResponseDto {
+  @ApiProperty({
+    description: '연령대별 비율',
+    type: [RegionAnalysisDemographicItemResponseDto],
+  })
+  age_groups: RegionAnalysisDemographicItemResponseDto[];
+
+  @ApiPropertyOptional({
+    example: 3.1,
+    description: '외국인 거주자 비율',
+    nullable: true,
+  })
+  foreign_resident_ratio: number | null;
+
+  @ApiPropertyOptional({
+    example: 48.5,
+    description: '1인 가구 비율',
+    nullable: true,
+  })
+  single_household_ratio: number | null;
+}
+
+export class RegionAnalysisRentByHousingTypeResponseDto {
+  @ApiProperty({
+    example: 'villa',
+    description: '주거 유형',
+    enum: ['villa', 'officetel', 'apartment'],
+  })
+  housing_type: 'villa' | 'officetel' | 'apartment';
+
+  @ApiPropertyOptional({
+    example: 41,
+    description: '해당 지역 평균 월세(만원)',
+    nullable: true,
+  })
+  average_monthly_rent: number | null;
+
+  @ApiPropertyOptional({
+    example: 48,
+    description: '서울시 평균 월세(만원)',
+    nullable: true,
+  })
+  seoul_average_monthly_rent: number | null;
+}
+
+export class RegionAnalysisResponseDto {
+  @ApiProperty({ example: '1130510100', description: '법정동 코드' })
+  region_code: string;
+
+  @ApiProperty({ example: '수유동', description: '법정동 이름' })
+  region_name: string;
+
+  @ApiPropertyOptional({ example: '11', description: '시도 코드', nullable: true })
+  sido_code: string | null;
+
+  @ApiPropertyOptional({
+    example: '서울특별시',
+    description: '시도 이름',
+    nullable: true,
+  })
+  sido_name: string | null;
+
+  @ApiProperty({ example: '11305', description: '시군구 코드' })
+  sigungu_code: string;
+
+  @ApiPropertyOptional({
+    example: '강북구',
+    description: '시군구 이름',
+    nullable: true,
+  })
+  sigungu_name: string | null;
+
+  @ApiProperty({
+    example: 'noise',
+    description: '분석 카테고리',
+    enum: ['housing', 'traffic', 'convenience', 'safety', 'noise', 'education', 'demographics'],
+  })
+  category: string;
+
+  @ApiPropertyOptional({
+    example: '2026.06',
+    description: '분석 데이터 버전',
+    nullable: true,
+  })
+  data_version: string | null;
+
+  @ApiPropertyOptional({
+    example: 70,
+    description: '카테고리 점수. demographics는 null입니다.',
+    nullable: true,
+  })
+  score: number | null;
+
+  @ApiPropertyOptional({
+    description: '카테고리 점수 상위/하위 퍼센트',
+    type: RegionAnalysisPercentileResponseDto,
+    nullable: true,
+  })
+  percentile: RegionAnalysisPercentileResponseDto | null;
+
+  @ApiProperty({
+    description: '법정동/시군구/서울시 비교 점수',
+    type: RegionAnalysisComparisonResponseDto,
+  })
+  comparison: RegionAnalysisComparisonResponseDto;
+
+  @ApiProperty({
+    description: '카테고리 상세 지표 목록',
+    type: [RegionAnalysisMetricResponseDto],
+  })
+  metrics: RegionAnalysisMetricResponseDto[];
+
+  @ApiProperty({
+    description: '카테고리 분석 요약',
+    type: RegionAnalysisSummaryResponseDto,
+  })
+  summary: RegionAnalysisSummaryResponseDto;
+
+  @ApiProperty({
+    description: '주거 유형별 평균 월세. category가 housing일 때 사용합니다.',
+    type: [RegionAnalysisRentByHousingTypeResponseDto],
+  })
+  rent_by_housing_type: RegionAnalysisRentByHousingTypeResponseDto[];
+
+  @ApiPropertyOptional({
+    description: '인구특성 비율 데이터. category가 demographics일 때 사용합니다.',
+    type: RegionAnalysisDemographicsResponseDto,
+    nullable: true,
+  })
+  demographics: RegionAnalysisDemographicsResponseDto | null;
+}

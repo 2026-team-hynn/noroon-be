@@ -11,6 +11,7 @@ import {
 import {
   MatchedStationResponseDto,
   RecentRegionSearchesResponseDto,
+  RegionAnalysisResponseDto,
   RegionDetailResponseDto,
   RegionListItemResponseDto,
   RegionSearchMessageResponseDto,
@@ -20,6 +21,8 @@ import {
 } from './dto/region-response.dto';
 import {
   RecentRegionSearchQueryDto,
+  RegionAnalysisCategory,
+  RegionAnalysisQueryDto,
   RegionSearchSort,
   RegionsQueryDto,
   SearchRegionsQueryDto,
@@ -77,6 +80,43 @@ interface AiSimilarResponse {
     region_name: string;
     similarity_score: number;
   }[];
+}
+
+interface AiAnalysisResponse {
+  region_code: string;
+  region_name: string;
+  sigungu_code?: string;
+  sigungu_name?: string | null;
+  sido_code?: string | null;
+  sido_name?: string | null;
+  category: string;
+  data_version?: string | null;
+  score?: number | null;
+  percentile?: {
+    direction: 'top' | 'bottom';
+    percent: number;
+  } | null;
+  comparison?: {
+    region_average?: number | null;
+    sigungu_average?: number | null;
+    sido_average?: number | null;
+  };
+  metrics?: {
+    name: string;
+    unit?: string | null;
+    value?: number | string | null;
+    percentile?: {
+      direction: 'top' | 'bottom';
+      percent: number;
+    } | null;
+    tooltip_key?: string | null;
+    description?: string | null;
+  }[];
+  summary?: {
+    description?: string | null;
+  };
+  rent_by_housing_type?: RegionAnalysisResponseDto['rent_by_housing_type'];
+  demographics?: RegionAnalysisResponseDto['demographics'];
 }
 
 const SEOUL_SIDO_CODE = '11';
@@ -213,6 +253,48 @@ export class RegionService {
       })),
       nearby_stations: nearbyStations,
       similar_regions: await this.toSimilarGroups(similar, targetStation),
+    };
+  }
+
+  async findRegionAnalysis(
+    regionCode: string,
+    query: RegionAnalysisQueryDto,
+  ): Promise<RegionAnalysisResponseDto> {
+    const category = this.normalizeAnalysisCategory(query.category);
+    const region = await this.findRegionOrThrow(regionCode);
+    const summary = await this.regionSummaryRepository.findOne({
+      where: { regionCode },
+    });
+    const aiAnalysis = await this.findAiAnalysis(regionCode, category);
+
+    if (aiAnalysis) {
+      return this.toRegionAnalysisResponseDto(region, aiAnalysis);
+    }
+
+    const score = this.findSummaryCategoryScore(summary, category);
+
+    return {
+      region_code: region.regionCode,
+      region_name: region.regionName,
+      sido_code: region.sidoCode,
+      sido_name: region.sidoName,
+      sigungu_code: region.sigunguCode,
+      sigungu_name: region.sigunguName,
+      category,
+      data_version: summary?.featureVersion ?? null,
+      score,
+      percentile: null,
+      comparison: {
+        region_average: score,
+        sigungu_average: null,
+        sido_average: null,
+      },
+      metrics: [],
+      summary: {
+        description: this.buildFallbackAnalysisSummary(region.regionName, category, score),
+      },
+      rent_by_housing_type: this.defaultAnalysisRentByHousingType(category),
+      demographics: category === 'demographics' ? this.emptyDemographics() : null,
     };
   }
 
@@ -790,6 +872,151 @@ export class RegionService {
     };
   }
 
+  private normalizeAnalysisCategory(category: RegionAnalysisCategory): string {
+    return category;
+  }
+
+  private findSummaryCategoryScore(summary: RegionSummary | null, category: string): number | null {
+    if (!summary || category === 'demographics') {
+      return null;
+    }
+
+    const scoreMap: Record<string, number | null> = {
+      housing: summary.housingScore,
+      traffic: summary.trafficScore,
+      convenience: summary.convenienceScore,
+      safety: summary.safetyScore,
+      noise: summary.noiseScore,
+      education: null,
+    };
+
+    const score = scoreMap[category] ?? null;
+
+    return score === null ? null : this.toFrontendScore(score);
+  }
+
+  private toRegionAnalysisResponseDto(
+    region: Region,
+    analysis: AiAnalysisResponse,
+  ): RegionAnalysisResponseDto {
+    const category = this.normalizeAnalysisCategory(analysis.category as RegionAnalysisCategory);
+    const score = category === 'demographics' ? null : this.toNullableFrontendScore(analysis.score);
+
+    return {
+      region_code: region.regionCode,
+      region_name: region.regionName,
+      sido_code: analysis.sido_code ?? region.sidoCode,
+      sido_name: analysis.sido_name ?? region.sidoName,
+      sigungu_code: analysis.sigungu_code ?? region.sigunguCode,
+      sigungu_name: analysis.sigungu_name ?? region.sigunguName,
+      category,
+      data_version: analysis.data_version ?? null,
+      score,
+      percentile: this.toAnalysisPercentile(analysis.percentile),
+      comparison: {
+        region_average: this.toNullableFrontendScore(analysis.comparison?.region_average),
+        sigungu_average: this.toNullableFrontendScore(analysis.comparison?.sigungu_average),
+        sido_average: this.toNullableFrontendScore(analysis.comparison?.sido_average),
+      },
+      metrics: (analysis.metrics ?? []).map((metric) => ({
+        name: metric.name,
+        unit: metric.unit ?? null,
+        value: metric.value ?? null,
+        percentile: this.toAnalysisPercentile(metric.percentile),
+        tooltip_key: metric.tooltip_key ?? null,
+        description: metric.description ?? null,
+      })),
+      summary: {
+        description: analysis.summary?.description ?? null,
+      },
+      rent_by_housing_type:
+        category === 'housing'
+          ? (analysis.rent_by_housing_type ?? this.defaultAnalysisRentByHousingType(category))
+          : [],
+      demographics:
+        category === 'demographics' ? (analysis.demographics ?? this.emptyDemographics()) : null,
+    };
+  }
+
+  private toAnalysisPercentile(
+    percentile:
+      | {
+          direction: 'top' | 'bottom';
+          percent: number;
+        }
+      | null
+      | undefined,
+  ): RegionAnalysisResponseDto['percentile'] {
+    if (!percentile) {
+      return null;
+    }
+
+    return {
+      direction: percentile.direction,
+      percent: this.toFrontendScore(percentile.percent),
+    };
+  }
+
+  private toNullableFrontendScore(value: number | string | null | undefined): number | null {
+    if (value === null || value === undefined) {
+      return null;
+    }
+
+    return this.toFrontendScore(value);
+  }
+
+  private buildFallbackAnalysisSummary(
+    regionName: string,
+    category: string,
+    score: number | null,
+  ): string | null {
+    if (category === 'demographics') {
+      return `${regionName}의 인구특성 데이터는 추후 AI/ML 분석 데이터와 연동됩니다.`;
+    }
+
+    if (score === null) {
+      return null;
+    }
+
+    return `${regionName}의 ${this.toAnalysisCategoryLabel(category)} 점수는 ${score}점입니다.`;
+  }
+
+  private toAnalysisCategoryLabel(category: string): string {
+    const labels: Record<string, string> = {
+      housing: '주거비',
+      traffic: '교통',
+      convenience: '생활편의',
+      safety: '안전',
+      noise: '소음',
+      education: '교육',
+      demographics: '인구특성',
+    };
+
+    return labels[category] ?? category;
+  }
+
+  private emptyDemographics(): RegionAnalysisResponseDto['demographics'] {
+    return {
+      age_groups: [],
+      foreign_resident_ratio: null,
+      single_household_ratio: null,
+    };
+  }
+
+  private defaultAnalysisRentByHousingType(
+    category: string,
+  ): RegionAnalysisResponseDto['rent_by_housing_type'] {
+    if (category !== 'housing') {
+      return [];
+    }
+
+    return DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
+      housing_type: housingType,
+      average_monthly_rent: null,
+      seoul_average_monthly_rent: null,
+    }));
+  }
+
   private async findAiFeature(regionCode: string): Promise<AiFeatureResponse | null> {
     const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
 
@@ -804,6 +1031,27 @@ export class RegionService {
     }
 
     return (await response.json()) as AiFeatureResponse;
+  }
+
+  private async findAiAnalysis(
+    regionCode: string,
+    category: string,
+  ): Promise<AiAnalysisResponse | null> {
+    const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
+
+    if (!aiServerBaseUrl) {
+      return null;
+    }
+
+    const url = new URL(`${aiServerBaseUrl}/regions/${regionCode}/analysis`);
+    url.searchParams.set('category', category);
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as AiAnalysisResponse;
   }
 
   private async findAiSimilarRegions(regionCode: string): Promise<AiSimilarResponse | null> {

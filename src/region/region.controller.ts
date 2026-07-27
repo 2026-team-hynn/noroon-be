@@ -10,12 +10,17 @@ import {
 import { RegionService } from './region.service';
 import {
   AdminCodeParamDto,
+  RegionAnalysisQueryDto,
   RegionCodeParamDto,
   RegionCodePathDto,
   RegionDetailQueryDto,
   RegionsQueryDto,
 } from './dto/region-query.dto';
-import { RegionDetailResponseDto, RegionsResponseDto } from './dto/region-response.dto';
+import {
+  RegionAnalysisResponseDto,
+  RegionDetailResponseDto,
+  RegionsResponseDto,
+} from './dto/region-response.dto';
 import { ErrorResponseDto } from '../map/dto/error-response.dto';
 
 @ApiTags('region')
@@ -53,6 +58,27 @@ export class RegionController {
   @Get('admin/:adminCode/region-codes')
   getRegionCodes(@Param() param: AdminCodeParamDto) {
     return this.regionService.getRegionCodesByAdminCode(param.adminCode);
+  }
+
+  @Get(':region_code/analysis')
+  @ApiOperation({ summary: '지역 카테고리 분석 조회' })
+  @ApiOkResponse({
+    description: '지역 카테고리 분석 조회 성공',
+    type: RegionAnalysisResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '입력값 검증 실패',
+    type: ErrorResponseDto,
+  })
+  @ApiNotFoundResponse({
+    description: '지역 정보 없음',
+    type: ErrorResponseDto,
+  })
+  findRegionAnalysis(
+    @Param() param: RegionCodePathDto,
+    @Query() query: RegionAnalysisQueryDto,
+  ): Promise<RegionAnalysisResponseDto> {
+    return this.regionService.findRegionAnalysis(param.region_code, query);
   }
 
   @Get(':region_code')
