@@ -11,6 +11,7 @@ import {
 import {
   MatchedStationResponseDto,
   RecentRegionSearchesResponseDto,
+  RegionDetailResponseDto,
   RegionListItemResponseDto,
   RegionSearchMessageResponseDto,
   RegionsResponseDto,
@@ -50,10 +51,40 @@ interface SearchRegionRaw {
   short_summary: string | null;
 }
 
+interface AiFeatureResponse {
+  region_code: string;
+  region_name: string;
+  data_version: string;
+  base_score_percentile?: {
+    direction: 'top' | 'bottom';
+    percent: number;
+  };
+  housing_score: number;
+  noise_score: number;
+  safety_score: number;
+  convenience_score: number;
+  education_score: number;
+  traffic_score: number;
+  base_score: number;
+}
+
+interface AiSimilarResponse {
+  region_code: string;
+  region_name: string;
+  similar_regions: {
+    rank: number;
+    region_code: string;
+    region_name: string;
+    similarity_score: number;
+  }[];
+}
+
 const SEOUL_SIDO_CODE = '11';
 const DEFAULT_PAGE = 1;
 const DEFAULT_SIZE = 20;
 const RECENT_SEARCH_DEFAULT_SIZE = 10;
+const REGION_DETAIL_SIMILAR_TOP_K = 3;
+const DEFAULT_RENT_BY_HOUSING_TYPE = ['villa', 'officetel', 'apartment'] as const;
 
 @Injectable()
 export class RegionService {
@@ -63,6 +94,9 @@ export class RegionService {
 
     @InjectRepository(RegionMapping)
     private readonly regionMappingRepository: Repository<RegionMapping>,
+
+    @InjectRepository(RegionSummary)
+    private readonly regionSummaryRepository: Repository<RegionSummary>,
 
     @InjectRepository(SearchKeywordLog)
     private readonly searchKeywordLogRepository: Repository<SearchKeywordLog>,
@@ -120,6 +154,66 @@ export class RegionService {
   // 전체 지역 목록
   async findAll(): Promise<Region[]> {
     return this.regionRepository.find({ relations: ['mappings'] });
+  }
+
+  async findRegionDetail(regionCode: string, sessionId?: string): Promise<RegionDetailResponseDto> {
+    if (sessionId) {
+      await this.assertSessionExists(sessionId);
+    }
+
+    const region = await this.findRegionOrThrow(regionCode);
+    const summary = await this.regionSummaryRepository.findOne({
+      where: { regionCode },
+    });
+    const feature = await this.findAiFeature(regionCode);
+    const similar = await this.findAiSimilarRegions(regionCode);
+    const nearbyStations = await this.findNearbyStations(region);
+    const targetStation = await this.findTargetStation(sessionId);
+    const commuteMinutes = this.calculateCommuteMinutes(region, targetStation);
+    const scores = {
+      housing: this.toFrontendScore(feature?.housing_score ?? summary?.housingScore ?? 0),
+      noise: this.toFrontendScore(feature?.noise_score ?? summary?.noiseScore ?? 0),
+      safety: this.toFrontendScore(feature?.safety_score ?? summary?.safetyScore ?? 0),
+      convenience: this.toFrontendScore(
+        feature?.convenience_score ?? summary?.convenienceScore ?? 0,
+      ),
+      education: this.toFrontendScore(feature?.education_score ?? 0),
+      traffic: this.toFrontendScore(feature?.traffic_score ?? summary?.trafficScore ?? 0),
+      base_score: this.toFrontendScore(feature?.base_score ?? summary?.baseScore ?? 0),
+    };
+
+    return {
+      region_code: region.regionCode,
+      region_name: region.regionName,
+      sido_code: region.sidoCode,
+      sido_name: region.sidoName,
+      sigungu_code: region.sigunguCode,
+      sigungu_name: region.sigunguName,
+      center_lat: this.toNullableNumber(region.centerLat),
+      center_lng: this.toNullableNumber(region.centerLng),
+      data_version: feature?.data_version ?? summary?.featureVersion ?? null,
+      score: scores.base_score,
+      rank_percentile: this.toRankPercentile(feature?.base_score_percentile),
+      average_monthly_rent: null,
+      commute: {
+        target_station_id: targetStation?.stationId ?? null,
+        target_station_name: targetStation?.stationName ?? null,
+        minutes: commuteMinutes,
+      },
+      summary: {
+        short_summary: summary?.summary ?? null,
+        summary_text: summary?.summary ?? null,
+      },
+      scores,
+      top_features: this.findTopFeatures(scores),
+      rent_by_housing_type: DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
+        housing_type: housingType,
+        average_monthly_rent: null,
+        seoul_average_monthly_rent: null,
+      })),
+      nearby_stations: nearbyStations,
+      similar_regions: await this.toSimilarGroups(similar, targetStation),
+    };
   }
 
   async findRegions(query: RegionsQueryDto): Promise<RegionsResponseDto> {
@@ -556,6 +650,188 @@ export class RegionService {
     return this.stationRepository.findOne({
       where: { stationId: onboarding.targetStationId },
     });
+  }
+
+  private async findRegionOrThrow(regionCode: string): Promise<Region> {
+    const region = await this.regionRepository.findOne({
+      where: {
+        regionCode,
+        sidoCode: SEOUL_SIDO_CODE,
+      },
+    });
+
+    if (!region) {
+      throw new NotFoundException({
+        error: {
+          code: 'REGION_NOT_FOUND',
+          message: '해당 지역을 찾을 수 없습니다.',
+        },
+      });
+    }
+
+    return region;
+  }
+
+  private async findNearbyStations(
+    region: Region,
+  ): Promise<RegionDetailResponseDto['nearby_stations']> {
+    const mappings = await this.stationRegionMappingRepository.find({
+      where: { regionCode: region.regionCode },
+      relations: ['station'],
+    });
+    const centerLat = this.toNullableNumber(region.centerLat);
+    const centerLng = this.toNullableNumber(region.centerLng);
+
+    return mappings
+      .map((mapping) => ({
+        station_id: mapping.station.stationId,
+        station_name: mapping.station.stationName,
+        lines: mapping.station.lines,
+        distance_km: this.calculateDistanceKm(
+          centerLat ?? undefined,
+          centerLng ?? undefined,
+          this.toNullableNumber(mapping.station.lat),
+          this.toNullableNumber(mapping.station.lng),
+        ),
+      }))
+      .sort((a, b) => this.compareNullableNumbers(a.distance_km, b.distance_km));
+  }
+
+  private calculateCommuteMinutes(region: Region, targetStation: Station | null): number | null {
+    if (!targetStation) {
+      return null;
+    }
+
+    const distanceKm = this.calculateDistanceKm(
+      this.toNullableNumber(region.centerLat) ?? undefined,
+      this.toNullableNumber(region.centerLng) ?? undefined,
+      this.toNullableNumber(targetStation.lat),
+      this.toNullableNumber(targetStation.lng),
+    );
+
+    if (distanceKm === null) {
+      return null;
+    }
+
+    return Math.ceil(distanceKm * 3 + 12);
+  }
+
+  private toFrontendScore(value: number | string | null | undefined): number {
+    const numberValue = this.toNullableNumber(value ?? null) ?? 0;
+    const normalizedValue = numberValue <= 1 ? numberValue * 100 : numberValue;
+
+    return Math.round(normalizedValue);
+  }
+
+  private toRankPercentile(
+    percentile: AiFeatureResponse['base_score_percentile'] | undefined,
+  ): RegionDetailResponseDto['rank_percentile'] {
+    if (!percentile) {
+      return null;
+    }
+
+    return {
+      direction: percentile.direction,
+      percent: this.toFrontendScore(percentile.percent),
+    };
+  }
+
+  private findTopFeatures(scores: RegionDetailResponseDto['scores']): string[] {
+    return Object.entries(scores)
+      .filter(([key]) => key !== 'base_score')
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 2)
+      .map(([key]) => key);
+  }
+
+  private async toSimilarGroups(
+    similar: AiSimilarResponse | null,
+    targetStation: Station | null,
+  ): Promise<RegionDetailResponseDto['similar_regions']> {
+    if (!similar) {
+      return {
+        score: [],
+        rent: [],
+        traffic: [],
+      };
+    }
+
+    const score = await Promise.all(
+      similar.similar_regions.map(async (similarRegion) => {
+        const [region, summary] = await Promise.all([
+          this.regionRepository.findOne({
+            where: {
+              regionCode: similarRegion.region_code,
+              sidoCode: SEOUL_SIDO_CODE,
+            },
+          }),
+          this.regionSummaryRepository.findOne({
+            where: {
+              regionCode: similarRegion.region_code,
+            },
+          }),
+        ]);
+
+        return {
+          region_code: similarRegion.region_code,
+          region_name: similarRegion.region_name,
+          sigungu_name: region?.sigunguName ?? null,
+          score: summary ? this.toFrontendScore(summary.baseScore) : null,
+          average_monthly_rent: null,
+          commute_minutes: region ? this.calculateCommuteMinutes(region, targetStation) : null,
+        };
+      }),
+    );
+
+    return {
+      score,
+      rent: [],
+      traffic: [],
+    };
+  }
+
+  private async findAiFeature(regionCode: string): Promise<AiFeatureResponse | null> {
+    const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
+
+    if (!aiServerBaseUrl) {
+      return null;
+    }
+
+    const response = await fetch(`${aiServerBaseUrl}/regions/${regionCode}/features`);
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as AiFeatureResponse;
+  }
+
+  private async findAiSimilarRegions(regionCode: string): Promise<AiSimilarResponse | null> {
+    const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
+
+    if (!aiServerBaseUrl) {
+      return null;
+    }
+
+    const url = new URL(`${aiServerBaseUrl}/regions/${regionCode}/similar`);
+    url.searchParams.set('top_k', String(REGION_DETAIL_SIMILAR_TOP_K));
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as AiSimilarResponse;
+  }
+
+  private toNullableNumber(value: number | string | null): number | null {
+    if (value === null) {
+      return null;
+    }
+
+    const numberValue = Number(value);
+
+    return Number.isNaN(numberValue) ? null : numberValue;
   }
 
   private async assertSessionExists(sessionId: string): Promise<void> {

@@ -156,6 +156,28 @@ export class RegionCodeParamDto {
   regionCode: string;
 }
 
+export class RegionCodePathDto {
+  @ApiProperty({
+    example: '1168010100',
+    description: '법정동 코드 (10자리)',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @Length(10, 10)
+  region_code: string;
+}
+
+export class RegionDetailQueryDto {
+  @ApiProperty({
+    example: '550e8400-e29b-41d4-a716-446655440000',
+    description: '온보딩 기준 역 통근시간 계산용 세션 ID',
+    required: false,
+  })
+  @IsOptional()
+  @IsUUID()
+  session_id?: string;
+}
+
 export class AdminCodeParamDto {
   @ApiProperty({
     example: '1168053000',

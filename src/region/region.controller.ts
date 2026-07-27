@@ -1,8 +1,21 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiBadRequestResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 import { RegionService } from './region.service';
-import { AdminCodeParamDto, RegionCodeParamDto, RegionsQueryDto } from './dto/region-query.dto';
-import { RegionsResponseDto } from './dto/region-response.dto';
+import {
+  AdminCodeParamDto,
+  RegionCodeParamDto,
+  RegionCodePathDto,
+  RegionDetailQueryDto,
+  RegionsQueryDto,
+} from './dto/region-query.dto';
+import { RegionDetailResponseDto, RegionsResponseDto } from './dto/region-response.dto';
 import { ErrorResponseDto } from '../map/dto/error-response.dto';
 
 @ApiTags('region')
@@ -40,5 +53,31 @@ export class RegionController {
   @Get('admin/:adminCode/region-codes')
   getRegionCodes(@Param() param: AdminCodeParamDto) {
     return this.regionService.getRegionCodesByAdminCode(param.adminCode);
+  }
+
+  @Get(':region_code')
+  @ApiOperation({ summary: '지역 상세 조회' })
+  @ApiQuery({
+    name: 'session_id',
+    required: false,
+    description: '온보딩 기준 역 통근시간 계산용 세션 ID',
+  })
+  @ApiOkResponse({
+    description: '지역 상세 조회 성공',
+    type: RegionDetailResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '입력값 검증 실패',
+    type: ErrorResponseDto,
+  })
+  @ApiNotFoundResponse({
+    description: '지역 정보 없음',
+    type: ErrorResponseDto,
+  })
+  findRegionDetail(
+    @Param() param: RegionCodePathDto,
+    @Query() query: RegionDetailQueryDto,
+  ): Promise<RegionDetailResponseDto> {
+    return this.regionService.findRegionDetail(param.region_code, query.session_id);
   }
 }
