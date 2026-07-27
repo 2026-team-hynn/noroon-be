@@ -23,6 +23,18 @@ export const REGION_SEARCH_SORT_VALUES = [
 
 export type RegionSearchSort = (typeof REGION_SEARCH_SORT_VALUES)[number];
 
+export const REGION_ANALYSIS_CATEGORY_VALUES = [
+  'housing',
+  'traffic',
+  'convenience',
+  'safety',
+  'noise',
+  'education',
+  'demographics',
+] as const;
+
+export type RegionAnalysisCategory = (typeof REGION_ANALYSIS_CATEGORY_VALUES)[number];
+
 export class RegionsQueryDto {
   @ApiProperty({
     example: '11',
@@ -176,6 +188,16 @@ export class RegionDetailQueryDto {
   @IsOptional()
   @IsUUID()
   session_id?: string;
+}
+
+export class RegionAnalysisQueryDto {
+  @ApiProperty({
+    example: 'noise',
+    description: '분석 카테고리',
+    enum: REGION_ANALYSIS_CATEGORY_VALUES,
+  })
+  @IsIn(REGION_ANALYSIS_CATEGORY_VALUES)
+  category: RegionAnalysisCategory;
 }
 
 export class AdminCodeParamDto {

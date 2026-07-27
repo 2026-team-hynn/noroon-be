@@ -291,6 +291,78 @@ describe('RegionService', () => {
     });
   });
 
+  it('finds region analysis with summary fallback', async () => {
+    delete process.env.AI_SERVER_BASE_URL;
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      regionName: '수유동',
+      sidoCode: '11',
+      sidoName: '서울특별시',
+      sigunguCode: '11305',
+      sigunguName: '강북구',
+    } as Region);
+    regionSummaryRepository.findOne.mockResolvedValue({
+      noiseScore: 0.7,
+      featureVersion: '2026.06',
+    } as RegionSummary);
+
+    await expect(
+      service.findRegionAnalysis('1130510100', {
+        category: 'noise',
+      }),
+    ).resolves.toEqual({
+      region_code: '1130510100',
+      region_name: '수유동',
+      sido_code: '11',
+      sido_name: '서울특별시',
+      sigungu_code: '11305',
+      sigungu_name: '강북구',
+      category: 'noise',
+      data_version: '2026.06',
+      score: 70,
+      percentile: null,
+      comparison: {
+        region_average: 70,
+        sigungu_average: null,
+        sido_average: null,
+      },
+      metrics: [],
+      summary: {
+        description: '수유동의 소음 점수는 70점입니다.',
+      },
+      rent_by_housing_type: [],
+      demographics: null,
+    });
+  });
+
+  it('finds demographic analysis', async () => {
+    delete process.env.AI_SERVER_BASE_URL;
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      regionName: '수유동',
+      sidoCode: '11',
+      sidoName: '서울특별시',
+      sigunguCode: '11305',
+      sigunguName: '강북구',
+    } as Region);
+    regionSummaryRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.findRegionAnalysis('1130510100', {
+        category: 'demographics',
+      }),
+    ).resolves.toMatchObject({
+      category: 'demographics',
+      score: null,
+      rent_by_housing_type: [],
+      demographics: {
+        age_groups: [],
+        foreign_resident_ratio: null,
+        single_household_ratio: null,
+      },
+    });
+  });
+
   it('searches regions with pagination and summary', async () => {
     queryBuilder.getRawMany.mockResolvedValue([
       {
