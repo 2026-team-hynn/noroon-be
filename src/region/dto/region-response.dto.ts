@@ -262,9 +262,6 @@ export class RegionDetailScoresResponseDto {
   @ApiProperty({ example: 92, description: '생활 편의 점수' })
   convenience: number;
 
-  @ApiProperty({ example: 78, description: '교육 점수' })
-  education: number;
-
   @ApiProperty({ example: 54, description: '교통 점수' })
   traffic: number;
 
@@ -679,7 +676,7 @@ export class RegionAnalysisResponseDto {
   @ApiProperty({
     example: 'noise',
     description: '분석 카테고리',
-    enum: ['housing', 'traffic', 'convenience', 'safety', 'noise', 'education', 'demographics'],
+    enum: ['housing', 'traffic', 'convenience', 'safety', 'noise', 'demographics'],
   })
   category: string;
 

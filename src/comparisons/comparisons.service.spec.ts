@@ -157,7 +157,6 @@ describe('ComparisonsService', () => {
         convenience: '장위동',
         safety: '장위동',
         noise: '장위동',
-        education: '수유동',
       },
     });
     expect(response.regions[0]).toMatchObject({
@@ -171,7 +170,6 @@ describe('ComparisonsService', () => {
         convenience: 81,
         safety: 74,
         noise: 65,
-        education: 0,
       },
       nearby_stations: [
         {

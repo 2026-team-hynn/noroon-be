@@ -55,7 +55,6 @@ export class CreateNoroonBaseTables20260702000000 implements MigrationInterface 
         safety_score float NOT NULL DEFAULT 0,
         convenience_score float NOT NULL DEFAULT 0,
         traffic_score float NOT NULL DEFAULT 0,
-        population_score float NOT NULL DEFAULT 0,
         base_score float NOT NULL DEFAULT 0,
         feature_version varchar(50) NOT NULL DEFAULT 'v1',
         model_version varchar(50) NULL,

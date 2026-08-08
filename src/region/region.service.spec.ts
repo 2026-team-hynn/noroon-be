@@ -156,7 +156,6 @@ describe('RegionService', () => {
       safetyScore: 74.1,
       convenienceScore: 81.3,
       trafficScore: 91.8,
-      populationScore: 68.4,
       baseScore: 77.2,
       featureVersion: '2026.06',
     } as RegionSummary);
@@ -199,7 +198,6 @@ describe('RegionService', () => {
         noise: 65,
         safety: 74,
         convenience: 81,
-        education: 0,
         traffic: 92,
         base_score: 77,
       },

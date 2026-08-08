@@ -32,9 +32,6 @@ export class RegionSummary {
   @Column({ name: 'traffic_score', type: 'float', default: 0 })
   trafficScore: number;
 
-  @Column({ name: 'population_score', type: 'float', default: 0 })
-  populationScore: number;
-
   @Column({ name: 'base_score', type: 'float', default: 0 })
   baseScore: number;
 

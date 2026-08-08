@@ -29,7 +29,6 @@ export const REGION_ANALYSIS_CATEGORY_VALUES = [
   'convenience',
   'safety',
   'noise',
-  'education',
   'demographics',
 ] as const;
 

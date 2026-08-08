@@ -66,7 +66,6 @@ interface AiFeatureResponse {
   noise_score: number;
   safety_score: number;
   convenience_score: number;
-  education_score: number;
   traffic_score: number;
   base_score: number;
 }
@@ -217,7 +216,6 @@ export class RegionService {
       convenience: this.toFrontendScore(
         feature?.convenience_score ?? summary?.convenienceScore ?? 0,
       ),
-      education: this.toFrontendScore(feature?.education_score ?? 0),
       traffic: this.toFrontendScore(feature?.traffic_score ?? summary?.trafficScore ?? 0),
       base_score: this.toFrontendScore(feature?.base_score ?? summary?.baseScore ?? 0),
     };
@@ -887,7 +885,6 @@ export class RegionService {
       convenience: summary.convenienceScore,
       safety: summary.safetyScore,
       noise: summary.noiseScore,
-      education: null,
     };
 
     const score = scoreMap[category] ?? null;
@@ -988,7 +985,6 @@ export class RegionService {
       convenience: '생활편의',
       safety: '안전',
       noise: '소음',
-      education: '교육',
       demographics: '인구특성',
     };
 
