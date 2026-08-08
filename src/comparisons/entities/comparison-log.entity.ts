@@ -13,6 +13,9 @@ export class ComparisonLog {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   id: number;
 
+  @Column({ name: 'comparison_id', type: 'char', length: 36, unique: true })
+  comparisonId: string;
+
   @Column({ name: 'session_id', type: 'char', length: 36, nullable: true })
   sessionId: string | null;
 
