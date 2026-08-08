@@ -21,7 +21,7 @@ import {
   RegionDetailResponseDto,
   RegionsResponseDto,
 } from './dto/region-response.dto';
-import { ErrorResponseDto } from '../map/dto/error-response.dto';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
 
 @ApiTags('region')
 @Controller('regions')
@@ -36,7 +36,7 @@ export class RegionController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
   })
   findRegions(@Query() query: RegionsQueryDto): Promise<RegionsResponseDto> {
     return this.regionService.findRegions(query);
@@ -68,11 +68,11 @@ export class RegionController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
   })
   @ApiNotFoundResponse({
     description: '지역 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('REGION_NOT_FOUND', '해당 지역을 찾을 수 없습니다.'),
   })
   findRegionAnalysis(
     @Param() param: RegionCodePathDto,
@@ -94,11 +94,11 @@ export class RegionController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
   })
   @ApiNotFoundResponse({
     description: '지역 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('REGION_NOT_FOUND', '해당 지역을 찾을 수 없습니다.'),
   })
   findRegionDetail(
     @Param() param: RegionCodePathDto,

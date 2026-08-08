@@ -6,8 +6,8 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
 import { CreateSessionDto } from './dto/create-session.dto';
-import { ErrorResponseDto } from './dto/error-response.dto';
 import { SessionResponseDto } from './dto/session-response.dto';
 import { SessionsService } from './sessions.service';
 
@@ -26,7 +26,7 @@ export class SessionsController {
   })
   @ApiInternalServerErrorResponse({
     description: '세션 생성 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('SESSION_CREATE_FAILED', '세션 생성에 실패했습니다.'),
   })
   createSession(): Promise<SessionResponseDto> {
     return this.sessionsService.createSession();
