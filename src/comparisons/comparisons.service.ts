@@ -21,7 +21,7 @@ import { ComparisonLog } from './entities/comparison-log.entity';
 
 const SEOUL_SIDO_CODE = '11';
 const COMPARISON_SCORING_VERSION = 'be-comparison-v1';
-const COMPARISON_CATEGORIES = ['housing', 'traffic', 'convenience', 'safety', 'noise'] as const;
+const COMPARISON_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
 const DEFAULT_RENT_BY_HOUSING_TYPE = ['villa', 'officetel', 'apartment'];
 
 type ComparisonCategory = (typeof COMPARISON_CATEGORIES)[number];
@@ -186,7 +186,6 @@ export class ComparisonsService {
 
   private toComparisonScores(summary: RegionSummary | null): ComparisonScoresResponseDto {
     return {
-      housing: this.toFrontendScore(summary?.housingScore),
       traffic: this.toFrontendScore(summary?.trafficScore),
       convenience: this.toFrontendScore(summary?.convenienceScore),
       safety: this.toFrontendScore(summary?.safetyScore),

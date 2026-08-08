@@ -17,9 +17,6 @@ export class RegionSummary {
   @Column({ name: 'summary', type: 'text', nullable: true })
   summary: string | null;
 
-  @Column({ name: 'housing_score', type: 'float', default: 0 })
-  housingScore: number;
-
   @Column({ name: 'noise_score', type: 'float', default: 0 })
   noiseScore: number;
 

@@ -9,9 +9,6 @@ export class CreateComparisonResponseDto {
 }
 
 export class ComparisonScoresResponseDto {
-  @ApiProperty({ example: 82, description: '주거비 점수' })
-  housing: number;
-
   @ApiProperty({ example: 92, description: '교통 점수' })
   traffic: number;
 
@@ -77,9 +74,6 @@ export class ComparisonRegionResponseDto {
 }
 
 export class ComparisonCategoryTopRegionsResponseDto {
-  @ApiProperty({ example: '수유동', nullable: true, description: '주거비 점수 1위 지역명' })
-  housing: string | null;
-
   @ApiProperty({ example: '수유동', nullable: true, description: '교통 점수 1위 지역명' })
   traffic: string | null;
 

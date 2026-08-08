@@ -22,7 +22,6 @@ type RankingRow = {
   sigungu_code: string;
   center_lat: string | null;
   center_lng: string | null;
-  housing_score: number;
   noise_score: number;
   safety_score: number;
   convenience_score: number;
@@ -98,7 +97,7 @@ export class RankingsService {
   }
 
   private validateCategory(category: string): asserts category is RankingCategory {
-    const categories = ['housing', 'safety', 'traffic', 'convenience', 'noise', 'overall'];
+    const categories = ['safety', 'traffic', 'convenience', 'noise', 'overall'];
 
     if (!categories.includes(category)) {
       throw new BadRequestException({
@@ -134,7 +133,6 @@ export class RankingsService {
       .addSelect('region.sigungu_code', 'sigungu_code')
       .addSelect('region.center_lat', 'center_lat')
       .addSelect('region.center_lng', 'center_lng')
-      .addSelect('summary.housing_score', 'housing_score')
       .addSelect('summary.noise_score', 'noise_score')
       .addSelect('summary.safety_score', 'safety_score')
       .addSelect('summary.convenience_score', 'convenience_score')
@@ -207,7 +205,6 @@ export class RankingsService {
 
   private getCategoryScore(row: RankingRow, category: RankingCategory): number {
     const scoreMap: Record<RankingCategory, number> = {
-      housing: this.toFrontendScore(row.housing_score),
       safety: this.toFrontendScore(row.safety_score),
       traffic: this.toFrontendScore(row.traffic_score),
       convenience: this.toFrontendScore(row.convenience_score),

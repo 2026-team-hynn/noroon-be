@@ -250,9 +250,6 @@ export class RegionDetailSummaryResponseDto {
 }
 
 export class RegionDetailScoresResponseDto {
-  @ApiProperty({ example: 82, description: '주거비 점수' })
-  housing: number;
-
   @ApiProperty({ example: 92, description: '소음 점수' })
   noise: number;
 

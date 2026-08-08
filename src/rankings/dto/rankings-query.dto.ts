@@ -13,7 +13,6 @@ import {
 } from 'class-validator';
 
 export const RANKING_CATEGORY_VALUES = [
-  'housing',
   'safety',
   'traffic',
   'convenience',

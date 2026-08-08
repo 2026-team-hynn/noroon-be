@@ -50,7 +50,6 @@ interface SearchRegionRaw {
   sigungu_name: string | null;
   center_lat: number | string | null;
   center_lng: number | string | null;
-  housing_score: number | string | null;
   short_summary: string | null;
 }
 
@@ -62,7 +61,6 @@ interface AiFeatureResponse {
     direction: 'top' | 'bottom';
     percent: number;
   };
-  housing_score: number;
   noise_score: number;
   safety_score: number;
   convenience_score: number;
@@ -210,7 +208,6 @@ export class RegionService {
     const targetStation = await this.findTargetStation(sessionId);
     const commuteMinutes = this.calculateCommuteMinutes(region, targetStation);
     const scores = {
-      housing: this.toFrontendScore(feature?.housing_score ?? summary?.housingScore ?? 0),
       noise: this.toFrontendScore(feature?.noise_score ?? summary?.noiseScore ?? 0),
       safety: this.toFrontendScore(feature?.safety_score ?? summary?.safetyScore ?? 0),
       convenience: this.toFrontendScore(
@@ -386,7 +383,6 @@ export class RegionService {
         'region.sigungu_name AS sigungu_name',
         'region.center_lat AS center_lat',
         'region.center_lng AS center_lng',
-        'summary.housing_score AS housing_score',
         'summary.summary AS short_summary',
       ])
       .where('region.sido_code = :sidoCode', {
@@ -422,13 +418,7 @@ export class RegionService {
         targetStation,
       ),
     );
-    const housingScoreMap = new Map(
-      rows.map((row) => [
-        row.region_code,
-        row.housing_score === null ? null : Number(row.housing_score),
-      ]),
-    );
-    const sortedRegions = this.sortSearchRegions(regions, sort, housingScoreMap);
+    const sortedRegions = this.sortSearchRegions(regions, sort);
     const pagedRegions = sortedRegions.slice((page - 1) * size, page * size);
 
     return {
@@ -634,7 +624,6 @@ export class RegionService {
   private sortSearchRegions(
     regions: SearchRegionItemResponseDto[],
     sort: RegionSearchSort,
-    housingScoreMap: Map<string, number | null>,
   ): SearchRegionItemResponseDto[] {
     const sortedRegions = [...regions];
 
@@ -647,15 +636,6 @@ export class RegionService {
     if (sort === 'target_station_distance') {
       return sortedRegions.sort((a, b) =>
         this.compareNullableNumbers(a.target_station_distance_km, b.target_station_distance_km),
-      );
-    }
-
-    if (sort === 'rent') {
-      return sortedRegions.sort((a, b) =>
-        this.compareNullableNumbers(
-          housingScoreMap.get(b.region_code) ?? null,
-          housingScoreMap.get(a.region_code) ?? null,
-        ),
       );
     }
 
@@ -880,7 +860,6 @@ export class RegionService {
     }
 
     const scoreMap: Record<string, number | null> = {
-      housing: summary.housingScore,
       traffic: summary.trafficScore,
       convenience: summary.convenienceScore,
       safety: summary.safetyScore,
