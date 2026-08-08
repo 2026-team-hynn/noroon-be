@@ -110,7 +110,6 @@ describe('ComparisonsService', () => {
     regionSummaryRepository.find.mockResolvedValue([
       {
         regionCode: '1130510100',
-        housingScore: 0.82,
         trafficScore: 0.91,
         convenienceScore: 0.81,
         safetyScore: 0.74,
@@ -119,7 +118,6 @@ describe('ComparisonsService', () => {
       } as RegionSummary,
       {
         regionCode: '1129013300',
-        housingScore: 0.77,
         trafficScore: 0.85,
         convenienceScore: 0.9,
         safetyScore: 0.8,
@@ -152,12 +150,10 @@ describe('ComparisonsService', () => {
     expect(response).toMatchObject({
       comparison_id: '550e8400-e29b-41d4-a716-446655440002',
       category_top_regions: {
-        housing: '수유동',
         traffic: '수유동',
         convenience: '장위동',
         safety: '장위동',
         noise: '장위동',
-        education: '수유동',
       },
     });
     expect(response.regions[0]).toMatchObject({
@@ -166,12 +162,10 @@ describe('ComparisonsService', () => {
       score: 82,
       commute_minutes: 12,
       scores: {
-        housing: 82,
         traffic: 91,
         convenience: 81,
         safety: 74,
         noise: 65,
-        education: 0,
       },
       nearby_stations: [
         {

@@ -70,7 +70,6 @@ describe('RecommendationsService', () => {
       {
         regionCode: '1130510100',
         summary: '교통 접근성이 우수한 지역',
-        housingScore: 0.7,
         noiseScore: 0.6,
         safetyScore: 0.8,
         convenienceScore: 0.9,
@@ -89,7 +88,6 @@ describe('RecommendationsService', () => {
       {
         regionCode: '1168010100',
         summary: '생활 편의시설이 많은 지역',
-        housingScore: 0.5,
         noiseScore: 0.5,
         safetyScore: 0.7,
         convenienceScore: 0.75,

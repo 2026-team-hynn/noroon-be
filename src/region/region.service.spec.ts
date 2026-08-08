@@ -151,12 +151,10 @@ describe('RegionService', () => {
     } as Region);
     regionSummaryRepository.findOne.mockResolvedValue({
       summary: '교통 접근성이 우수한 지역',
-      housingScore: 82.5,
       noiseScore: 65.2,
       safetyScore: 74.1,
       convenienceScore: 81.3,
       trafficScore: 91.8,
-      populationScore: 68.4,
       baseScore: 77.2,
       featureVersion: '2026.06',
     } as RegionSummary);
@@ -195,15 +193,13 @@ describe('RegionService', () => {
         summary_text: '교통 접근성이 우수한 지역',
       },
       scores: {
-        housing: 83,
         noise: 65,
         safety: 74,
         convenience: 81,
-        education: 0,
         traffic: 92,
         base_score: 77,
       },
-      top_features: ['traffic', 'housing'],
+      top_features: ['traffic', 'convenience'],
       rent_by_housing_type: [
         {
           housing_type: 'villa',
@@ -252,7 +248,6 @@ describe('RegionService', () => {
     } as Region);
     regionSummaryRepository.findOne.mockResolvedValue({
       summary: '교통 접근성이 우수한 지역',
-      housingScore: 0.825,
       noiseScore: 0.652,
       safetyScore: 0.741,
       convenienceScore: 0.813,
@@ -281,7 +276,6 @@ describe('RegionService', () => {
         minutes: 12,
       },
       scores: {
-        housing: 83,
         traffic: 92,
         base_score: 77,
       },
@@ -371,7 +365,6 @@ describe('RegionService', () => {
         sigungu_name: '강북구',
         center_lat: '37.6389000',
         center_lng: '127.0255000',
-        housing_score: '80',
         short_summary: '교통 접근성이 우수한 지역',
       },
     ]);
@@ -434,7 +427,6 @@ describe('RegionService', () => {
         sigungu_name: '강남구',
         center_lat: '37.5001234',
         center_lng: '127.0364567',
-        housing_score: '75',
         short_summary: '교통 접근성이 우수한 지역',
       },
     ]);

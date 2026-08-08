@@ -8,6 +8,7 @@ import { StationsModule } from './stations/stations.module';
 import { MapModule } from './map/map.module';
 import { RecommendationsModule } from './recommendations/recommendations.module';
 import { ComparisonsModule } from './comparisons/comparisons.module';
+import { RankingsModule } from './rankings/rankings.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { ComparisonsModule } from './comparisons/comparisons.module';
     MapModule,
     RecommendationsModule,
     ComparisonsModule,
+    RankingsModule,
   ],
 })
 export class AppModule {}
