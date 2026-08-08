@@ -73,7 +73,7 @@ export class OnboardingService {
       throw new NotFoundException({
         error: {
           code: 'SESSION_NOT_FOUND',
-          message: '세션 정보를 찾을 수 없습니다.',
+          message: '온보딩 정보를 찾을 수 없습니다.',
         },
       });
     }

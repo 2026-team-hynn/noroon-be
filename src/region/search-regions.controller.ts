@@ -2,11 +2,12 @@ import { Body, Controller, Delete, Get, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiCreatedResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { ErrorResponseDto } from '../map/dto/error-response.dto';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
 import {
   DeleteRecentRegionSearchDto,
   SaveRecentRegionSearchDto,
@@ -32,7 +33,34 @@ export class SearchRegionsController {
   })
   @ApiBadRequestResponse({
     description: '검색어 누락 또는 입력값 검증 실패',
-    type: ErrorResponseDto,
+    content: {
+      'application/json': {
+        examples: {
+          invalidKeyword: {
+            summary: '검색어 누락',
+            value: {
+              error: {
+                code: 'INVALID_KEYWORD',
+                message: '검색어를 입력해주세요.',
+              },
+            },
+          },
+          invalidSort: {
+            summary: '정렬 기준 오류',
+            value: {
+              error: {
+                code: 'INVALID_SORT',
+                message: '유효하지 않은 정렬 기준입니다.',
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  @ApiNotFoundResponse({
+    description: '세션 정보 없음',
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   searchRegions(@Query() query: SearchRegionsQueryDto): Promise<SearchRegionsResponseDto> {
     return this.regionService.searchRegions(query);
@@ -46,7 +74,11 @@ export class SearchRegionsController {
   })
   @ApiBadRequestResponse({
     description: '검색어 누락 또는 입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_KEYWORD', '검색어를 입력해주세요.'),
+  })
+  @ApiNotFoundResponse({
+    description: '세션 정보 없음',
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   saveRecentRegionSearch(
     @Body() body: SaveRecentRegionSearchDto,
@@ -62,7 +94,11 @@ export class SearchRegionsController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
+  })
+  @ApiNotFoundResponse({
+    description: '세션 정보 없음',
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   findRecentRegionSearches(
     @Query() query: RecentRegionSearchQueryDto,
@@ -78,7 +114,11 @@ export class SearchRegionsController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
+  })
+  @ApiNotFoundResponse({
+    description: '세션 정보 없음',
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   deleteRecentRegionSearch(
     @Body() body: DeleteRecentRegionSearchDto,

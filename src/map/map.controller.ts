@@ -6,7 +6,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { ErrorResponseDto } from './dto/error-response.dto';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
 import { MapBoundariesQueryDto } from './dto/map-boundaries-query.dto';
 import { MapRegionBoundaryQueryDto } from './dto/map-region-boundary-query.dto';
 import {
@@ -30,7 +30,7 @@ export class MapController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_PARAMETER', '잘못된 요청입니다.'),
   })
   findMapRegions(@Query() query: MapRegionsQueryDto): Promise<MapRegionsResponseDto> {
     return this.mapService.findMapRegions(query);
@@ -44,11 +44,11 @@ export class MapController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_PARAMETER', '잘못된 요청입니다.'),
   })
   @ApiNotFoundResponse({
     description: '지역 경계 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('BOUNDARY_NOT_FOUND', '지역 경계 정보를 찾을 수 없습니다.'),
   })
   findBoundaries(@Query() query: MapBoundariesQueryDto): Promise<MapBoundariesResponseDto> {
     return this.mapService.findBoundaries(query);
@@ -62,11 +62,11 @@ export class MapController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_REGION_CODE', '유효하지 않은 지역 코드입니다.'),
   })
   @ApiNotFoundResponse({
     description: '지역 경계 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('BOUNDARY_NOT_FOUND', '지역 경계 정보를 찾을 수 없습니다.'),
   })
   findBoundary(
     @Param('region_code') regionCode: string,

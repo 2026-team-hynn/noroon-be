@@ -165,7 +165,7 @@ export class RegionService {
       throw new NotFoundException({
         error: {
           code: 'REGION_NOT_FOUND',
-          message: '해당 지역을 찾을 수 없습니다',
+          message: '해당 지역을 찾을 수 없습니다.',
         },
       });
     }

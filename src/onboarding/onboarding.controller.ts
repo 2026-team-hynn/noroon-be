@@ -9,8 +9,8 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
 import { CreateOnboardingDto } from './dto/create-onboarding.dto';
-import { ErrorResponseDto } from './dto/error-response.dto';
 import { OnboardingResponseDto, SaveOnboardingResponseDto } from './dto/onboarding-response.dto';
 import { OnboardingService } from './onboarding.service';
 import { SessionIdValidationPipe } from './pipes/session-id-validation.pipe';
@@ -30,15 +30,15 @@ export class OnboardingController {
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
   })
   @ApiNotFoundResponse({
     description: '세션 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   @ApiInternalServerErrorResponse({
     description: '온보딩 정보 저장 실패',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('ONBOARDING_SAVE_FAILED', '온보딩 정보 저장에 실패했습니다.'),
   })
   saveOnboarding(@Body() dto: CreateOnboardingDto): Promise<SaveOnboardingResponseDto> {
     return this.onboardingService.saveOnboarding(dto);
@@ -57,11 +57,11 @@ export class OnboardingController {
   })
   @ApiBadRequestResponse({
     description: '유효하지 않은 세션 ID',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('INVALID_SESSION_ID', '유효하지 않은 세션 ID입니다.'),
   })
   @ApiNotFoundResponse({
     description: '세션 정보 없음',
-    type: ErrorResponseDto,
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '세션 정보를 찾을 수 없습니다.'),
   })
   getOnboarding(
     @Param('session_id', SessionIdValidationPipe) sessionId: string,
