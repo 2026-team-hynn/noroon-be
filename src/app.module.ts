@@ -6,6 +6,7 @@ import { RegionModule } from './region/region.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { StationsModule } from './stations/stations.module';
 import { MapModule } from './map/map.module';
+import { RecommendationsModule } from './recommendations/recommendations.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { MapModule } from './map/map.module';
     OnboardingModule,
     StationsModule,
     MapModule,
+    RecommendationsModule,
   ],
 })
 export class AppModule {}
