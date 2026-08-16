@@ -5,6 +5,7 @@ import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { RegionBoundary } from '../region/entities/region-boundary.entity';
 import { SearchKeywordLog } from '../region/entities/search-keyword-log.entity';
+import { RegionSearchClickLog } from '../region/entities/region-search-click-log.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Region } from '../region/entities/region.entity';
 import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
@@ -30,6 +31,7 @@ export default new DataSource({
     RegionBoundary,
     RegionMapping,
     RegionSummary,
+    RegionSearchClickLog,
     SearchKeywordLog,
     StationRegionMapping,
     Session,

@@ -4,6 +4,7 @@ import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
 import { RegionMapping } from './entities/region-mapping.entity';
+import { RegionSearchClickLog } from './entities/region-search-click-log.entity';
 import { SearchKeywordLog } from './entities/search-keyword-log.entity';
 import { StationRegionMapping } from './entities/station-region-mapping.entity';
 import { Region } from './entities/region.entity';
@@ -11,10 +12,14 @@ import { RegionSummary } from './entities/region-summary.entity';
 import { RegionService } from './region.service';
 
 type MockQueryBuilder = {
+  innerJoin: jest.Mock;
   leftJoin: jest.Mock;
   select: jest.Mock;
+  addSelect: jest.Mock;
   where: jest.Mock;
   andWhere: jest.Mock;
+  groupBy: jest.Mock;
+  addGroupBy: jest.Mock;
   orderBy: jest.Mock;
   addOrderBy: jest.Mock;
   offset: jest.Mock;
@@ -33,6 +38,9 @@ describe('RegionService', () => {
   let searchKeywordLogRepository: jest.Mocked<
     Pick<Repository<SearchKeywordLog>, 'save' | 'find' | 'delete'>
   >;
+  let regionSearchClickLogRepository: jest.Mocked<
+    Pick<Repository<RegionSearchClickLog>, 'save' | 'createQueryBuilder'>
+  >;
   let stationRegionMappingRepository: jest.Mocked<Pick<Repository<StationRegionMapping>, 'find'>>;
   let sessionRepository: jest.Mocked<Pick<Repository<Session>, 'exists'>>;
   let onboardingRepository: jest.Mocked<Pick<Repository<Onboarding>, 'findOne'>>;
@@ -41,10 +49,14 @@ describe('RegionService', () => {
 
   beforeEach(() => {
     queryBuilder = {
+      innerJoin: jest.fn().mockReturnThis(),
       leftJoin: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
+      groupBy: jest.fn().mockReturnThis(),
+      addGroupBy: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
       addOrderBy: jest.fn().mockReturnThis(),
       offset: jest.fn().mockReturnThis(),
@@ -68,6 +80,10 @@ describe('RegionService', () => {
       find: jest.fn(),
       delete: jest.fn(),
     };
+    regionSearchClickLogRepository = {
+      save: jest.fn(),
+      createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+    };
     stationRegionMappingRepository = {
       find: jest.fn(),
     };
@@ -88,6 +104,7 @@ describe('RegionService', () => {
       regionMappingRepository as unknown as Repository<RegionMapping>,
       regionSummaryRepository as unknown as Repository<RegionSummary>,
       searchKeywordLogRepository as unknown as Repository<SearchKeywordLog>,
+      regionSearchClickLogRepository as unknown as Repository<RegionSearchClickLog>,
       stationRegionMappingRepository as unknown as Repository<StationRegionMapping>,
       sessionRepository as unknown as Repository<Session>,
       onboardingRepository as unknown as Repository<Onboarding>,
@@ -476,6 +493,85 @@ describe('RegionService', () => {
         {
           keyword: '2호선',
           searched_at: '2026-07-25T12:00:00.000Z',
+        },
+      ],
+    });
+  });
+
+  it('saves clicked region search result', async () => {
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      sidoCode: '11',
+    } as Region);
+    sessionRepository.exists.mockResolvedValue(true);
+    regionSearchClickLogRepository.save.mockResolvedValue({} as RegionSearchClickLog);
+
+    await expect(
+      service.saveRegionSearchClick({
+        session_id: '550e8400-e29b-41d4-a716-446655440000',
+        keyword: '2호선',
+        region_code: '1130510100',
+      }),
+    ).resolves.toEqual({
+      message: '지역 검색 클릭 로그가 저장되었습니다.',
+    });
+    expect(regionSearchClickLogRepository.save).toHaveBeenCalledWith({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      keyword: '2호선',
+      regionCode: '1130510100',
+    });
+  });
+
+  it('finds trending regions from clicked region logs', async () => {
+    queryBuilder.getRawMany.mockResolvedValue([
+      {
+        region_code: '1174010700',
+        region_name: '명일동',
+        sigungu_code: '11740',
+        sigungu_name: '강동구',
+        center_lat: '37.5501000',
+        center_lng: '127.1276000',
+        search_count: '12',
+      },
+      {
+        region_code: '1130510100',
+        region_name: '수유동',
+        sigungu_code: '11305',
+        sigungu_name: '강북구',
+        center_lat: null,
+        center_lng: null,
+        search_count: '8',
+      },
+    ]);
+
+    const response = await service.findTrendingRegions({
+      period: 'weekly',
+      lat: 37.5665,
+      lng: 126.978,
+    });
+
+    expect(typeof response.regions[0].distance_km).toBe('number');
+    expect(response).toEqual({
+      period: 'weekly',
+      size: 10,
+      regions: [
+        {
+          rank: 1,
+          region_code: '1174010700',
+          region_name: '명일동',
+          sigungu_code: '11740',
+          sigungu_name: '강동구',
+          search_count: 12,
+          distance_km: response.regions[0].distance_km,
+        },
+        {
+          rank: 2,
+          region_code: '1130510100',
+          region_name: '수유동',
+          sigungu_code: '11305',
+          sigungu_name: '강북구',
+          search_count: 8,
+          distance_km: null,
         },
       ],
     });

@@ -34,6 +34,10 @@ export const REGION_ANALYSIS_CATEGORY_VALUES = [
 
 export type RegionAnalysisCategory = (typeof REGION_ANALYSIS_CATEGORY_VALUES)[number];
 
+export const TRENDING_REGION_PERIOD_VALUES = ['daily', 'weekly', 'monthly'] as const;
+
+export type TrendingRegionPeriod = (typeof TRENDING_REGION_PERIOD_VALUES)[number];
+
 export class RegionsQueryDto {
   @ApiProperty({
     example: '11',
@@ -142,6 +146,68 @@ export class RecentRegionSearchQueryDto {
   })
   @IsUUID()
   session_id: string;
+
+  @ApiProperty({
+    example: 10,
+    description: '조회 개수',
+    required: false,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  size?: number;
+}
+
+export class TrendingRegionsQueryDto {
+  @ApiProperty({
+    example: 'weekly',
+    description: '집계 기간',
+    enum: TRENDING_REGION_PERIOD_VALUES,
+    required: false,
+  })
+  @IsOptional()
+  @IsIn(TRENDING_REGION_PERIOD_VALUES)
+  period?: TrendingRegionPeriod;
+
+  @ApiProperty({
+    example: '11',
+    description: '시도 코드',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  sido_code?: string;
+
+  @ApiProperty({
+    example: '11740',
+    description: '시군구 코드',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  sigungu_code?: string;
+
+  @ApiProperty({
+    example: 37.5665,
+    description: '현재 위치 위도',
+    required: false,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLatitude()
+  lat?: number;
+
+  @ApiProperty({
+    example: 126.978,
+    description: '현재 위치 경도',
+    required: false,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  lng?: number;
 
   @ApiProperty({
     example: 10,

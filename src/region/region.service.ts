@@ -14,10 +14,12 @@ import {
   RegionAnalysisResponseDto,
   RegionDetailResponseDto,
   RegionListItemResponseDto,
+  RegionSearchClickMessageResponseDto,
   RegionSearchMessageResponseDto,
   RegionsResponseDto,
   SearchRegionItemResponseDto,
   SearchRegionsResponseDto,
+  TrendingRegionsResponseDto,
 } from './dto/region-response.dto';
 import {
   RecentRegionSearchQueryDto,
@@ -26,11 +28,15 @@ import {
   RegionSearchSort,
   RegionsQueryDto,
   SearchRegionsQueryDto,
+  TrendingRegionPeriod,
+  TrendingRegionsQueryDto,
 } from './dto/region-query.dto';
+import { SaveRegionSearchClickDto } from './dto/region-search-click.dto';
 import { SearchKeywordLog } from './entities/search-keyword-log.entity';
 import { StationRegionMapping } from './entities/station-region-mapping.entity';
 import { Region } from './entities/region.entity';
 import { RegionMapping } from './entities/region-mapping.entity';
+import { RegionSearchClickLog } from './entities/region-search-click-log.entity';
 import { RegionSummary } from './entities/region-summary.entity';
 
 interface RegionListRaw {
@@ -51,6 +57,16 @@ interface SearchRegionRaw {
   center_lat: number | string | null;
   center_lng: number | string | null;
   short_summary: string | null;
+}
+
+interface TrendingRegionRaw {
+  region_code: string;
+  region_name: string;
+  sigungu_code: string;
+  sigungu_name: string | null;
+  center_lat: number | string | null;
+  center_lng: number | string | null;
+  search_count: string | number;
 }
 
 interface AiFeatureResponse {
@@ -120,6 +136,7 @@ const SEOUL_SIDO_CODE = '11';
 const DEFAULT_PAGE = 1;
 const DEFAULT_SIZE = 20;
 const RECENT_SEARCH_DEFAULT_SIZE = 10;
+const TRENDING_REGION_DEFAULT_SIZE = 10;
 const REGION_DETAIL_SIMILAR_TOP_K = 3;
 const DEFAULT_RENT_BY_HOUSING_TYPE = ['villa', 'officetel', 'apartment'] as const;
 
@@ -137,6 +154,9 @@ export class RegionService {
 
     @InjectRepository(SearchKeywordLog)
     private readonly searchKeywordLogRepository: Repository<SearchKeywordLog>,
+
+    @InjectRepository(RegionSearchClickLog)
+    private readonly regionSearchClickLogRepository: Repository<RegionSearchClickLog>,
 
     @InjectRepository(StationRegionMapping)
     private readonly stationRegionMappingRepository: Repository<StationRegionMapping>,
@@ -526,6 +546,69 @@ export class RegionService {
     };
   }
 
+  async saveRegionSearchClick(
+    body: SaveRegionSearchClickDto,
+  ): Promise<RegionSearchClickMessageResponseDto> {
+    const region = await this.findRegionOrThrow(body.region_code);
+
+    if (body.session_id) {
+      await this.assertSessionExists(body.session_id);
+    }
+
+    await this.regionSearchClickLogRepository.save({
+      sessionId: body.session_id ?? null,
+      keyword: body.keyword?.trim() || null,
+      regionCode: region.regionCode,
+    });
+
+    return {
+      message: '지역 검색 클릭 로그가 저장되었습니다.',
+    };
+  }
+
+  async findTrendingRegions(query: TrendingRegionsQueryDto): Promise<TrendingRegionsResponseDto> {
+    const period = query.period ?? 'weekly';
+    const size = query.size ?? TRENDING_REGION_DEFAULT_SIZE;
+    const startDate = this.getTrendingStartDate(period);
+    const queryBuilder = this.regionSearchClickLogRepository
+      .createQueryBuilder('click')
+      .innerJoin(Region, 'region', 'region.region_code = click.region_code')
+      .select('region.region_code', 'region_code')
+      .addSelect('region.region_name', 'region_name')
+      .addSelect('region.sigungu_code', 'sigungu_code')
+      .addSelect('region.sigungu_name', 'sigungu_name')
+      .addSelect('region.center_lat', 'center_lat')
+      .addSelect('region.center_lng', 'center_lng')
+      .addSelect('COUNT(click.id)', 'search_count')
+      .where('click.created_at >= :startDate', { startDate })
+      .andWhere('region.sido_code = :sidoCode', {
+        sidoCode: query.sido_code ?? SEOUL_SIDO_CODE,
+      })
+      .groupBy('region.region_code')
+      .addGroupBy('region.region_name')
+      .addGroupBy('region.sigungu_code')
+      .addGroupBy('region.sigungu_name')
+      .addGroupBy('region.center_lat')
+      .addGroupBy('region.center_lng')
+      .orderBy('search_count', 'DESC')
+      .addOrderBy('region.region_name', 'ASC')
+      .limit(size);
+
+    if (query.sigungu_code) {
+      queryBuilder.andWhere('region.sigungu_code = :sigunguCode', {
+        sigunguCode: query.sigungu_code,
+      });
+    }
+
+    const rows = await queryBuilder.getRawMany<TrendingRegionRaw>();
+
+    return {
+      period,
+      size,
+      regions: rows.map((row, index) => this.toTrendingRegionItemResponseDto(row, index, query)),
+    };
+  }
+
   private toSearchRegionItemResponseDto(
     row: SearchRegionRaw,
     matchedStations: MatchedStationResponseDto[],
@@ -552,6 +635,42 @@ export class RegionService {
       ),
       matched_stations: matchedStations,
     };
+  }
+
+  private toTrendingRegionItemResponseDto(
+    row: TrendingRegionRaw,
+    index: number,
+    query: TrendingRegionsQueryDto,
+  ): TrendingRegionsResponseDto['regions'][number] {
+    const centerLat = row.center_lat === null ? null : Number(row.center_lat);
+    const centerLng = row.center_lng === null ? null : Number(row.center_lng);
+
+    return {
+      rank: index + 1,
+      region_code: row.region_code,
+      region_name: row.region_name,
+      sigungu_code: row.sigungu_code,
+      sigungu_name: row.sigungu_name,
+      search_count: Number(row.search_count),
+      distance_km: this.calculateDistanceKm(query.lat, query.lng, centerLat, centerLng),
+    };
+  }
+
+  private getTrendingStartDate(period: TrendingRegionPeriod): Date {
+    const startDate = new Date();
+
+    if (period === 'daily') {
+      startDate.setDate(startDate.getDate() - 1);
+      return startDate;
+    }
+
+    if (period === 'monthly') {
+      startDate.setMonth(startDate.getMonth() - 1);
+      return startDate;
+    }
+
+    startDate.setDate(startDate.getDate() - 7);
+    return startDate;
   }
 
   private async findMatchedStationsByKeyword(

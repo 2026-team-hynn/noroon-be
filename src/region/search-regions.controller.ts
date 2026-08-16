@@ -12,9 +12,11 @@ import {
   DeleteRecentRegionSearchDto,
   SaveRecentRegionSearchDto,
 } from './dto/recent-region-search.dto';
+import { SaveRegionSearchClickDto } from './dto/region-search-click.dto';
 import { RecentRegionSearchQueryDto, SearchRegionsQueryDto } from './dto/region-query.dto';
 import {
   RecentRegionSearchesResponseDto,
+  RegionSearchClickMessageResponseDto,
   RegionSearchMessageResponseDto,
   SearchRegionsResponseDto,
 } from './dto/region-response.dto';
@@ -124,5 +126,48 @@ export class SearchRegionsController {
     @Body() body: DeleteRecentRegionSearchDto,
   ): Promise<RegionSearchMessageResponseDto> {
     return this.regionService.deleteRecentRegionSearch(body);
+  }
+
+  @Post('clicks')
+  @ApiOperation({ summary: '지역 검색 결과 클릭 로그 저장' })
+  @ApiCreatedResponse({
+    description: '지역 검색 클릭 로그 저장 성공',
+    type: RegionSearchClickMessageResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '입력값 검증 실패',
+    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
+  })
+  @ApiNotFoundResponse({
+    description: '지역 또는 세션 정보 없음',
+    content: {
+      'application/json': {
+        examples: {
+          regionNotFound: {
+            summary: '지역 정보 없음',
+            value: {
+              error: {
+                code: 'REGION_NOT_FOUND',
+                message: '해당 지역을 찾을 수 없습니다.',
+              },
+            },
+          },
+          sessionNotFound: {
+            summary: '세션 정보 없음',
+            value: {
+              error: {
+                code: 'SESSION_NOT_FOUND',
+                message: '세션 정보를 찾을 수 없습니다.',
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  saveRegionSearchClick(
+    @Body() body: SaveRegionSearchClickDto,
+  ): Promise<RegionSearchClickMessageResponseDto> {
+    return this.regionService.saveRegionSearchClick(body);
   }
 }
