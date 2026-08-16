@@ -35,6 +35,20 @@ export class SaveOnboardingResponseDto {
   message: string;
 }
 
+export class UpdateOnboardingResponseDto {
+  @ApiProperty({
+    example: '550e8400-e29b-41d4-a716-446655440000',
+    description: '비로그인 사용자 세션 ID',
+  })
+  session_id: string;
+
+  @ApiProperty({
+    example: '온보딩 정보가 수정되었습니다.',
+    description: '수정 결과 메시지',
+  })
+  message: string;
+}
+
 export class OnboardingResponseDto {
   @ApiProperty({
     example: '550e8400-e29b-41d4-a716-446655440000',
