@@ -63,6 +63,51 @@ export class RegionsResponseDto {
   regions: RegionListItemResponseDto[];
 }
 
+export class TrendingRegionItemResponseDto {
+  @ApiProperty({ example: 1, description: '순위' })
+  rank: number;
+
+  @ApiProperty({ example: '1174010700', description: '법정동 코드' })
+  region_code: string;
+
+  @ApiProperty({ example: '명일동', description: '법정동 이름' })
+  region_name: string;
+
+  @ApiProperty({ example: '11740', description: '시군구 코드' })
+  sigungu_code: string;
+
+  @ApiPropertyOptional({
+    example: '강동구',
+    description: '시군구 이름',
+    nullable: true,
+  })
+  sigungu_name: string | null;
+
+  @ApiProperty({ example: 128, description: '집계 기간 내 클릭/진입 횟수' })
+  search_count: number;
+
+  @ApiPropertyOptional({
+    example: 5.2,
+    description: '현재 위치 기준 거리(km)',
+    nullable: true,
+  })
+  distance_km: number | null;
+}
+
+export class TrendingRegionsResponseDto {
+  @ApiProperty({ example: 'weekly', description: '집계 기간' })
+  period: string;
+
+  @ApiProperty({ example: 10, description: '조회 개수' })
+  size: number;
+
+  @ApiProperty({
+    description: '요즘 뜨는 동네 목록',
+    type: [TrendingRegionItemResponseDto],
+  })
+  regions: TrendingRegionItemResponseDto[];
+}
+
 export class SearchRegionItemResponseDto {
   @ApiProperty({
     example: '1130510100',
@@ -228,6 +273,14 @@ export class RecentRegionSearchesResponseDto {
 export class RegionSearchMessageResponseDto {
   @ApiProperty({
     example: '최근 검색어가 저장되었습니다.',
+    description: '처리 메시지',
+  })
+  message: string;
+}
+
+export class RegionSearchClickMessageResponseDto {
+  @ApiProperty({
+    example: '지역 검색 클릭 로그가 저장되었습니다.',
     description: '처리 메시지',
   })
   message: string;

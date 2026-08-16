@@ -1,4 +1,12 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Param,
+  Query,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiNotFoundResponse,
@@ -15,11 +23,13 @@ import {
   RegionCodePathDto,
   RegionDetailQueryDto,
   RegionsQueryDto,
+  TrendingRegionsQueryDto,
 } from './dto/region-query.dto';
 import {
   RegionAnalysisResponseDto,
   RegionDetailResponseDto,
   RegionsResponseDto,
+  TrendingRegionsResponseDto,
 } from './dto/region-response.dto';
 import { errorResponseSchema } from '../common/swagger/error-response.schema';
 
@@ -40,6 +50,67 @@ export class RegionController {
   })
   findRegions(@Query() query: RegionsQueryDto): Promise<RegionsResponseDto> {
     return this.regionService.findRegions(query);
+  }
+
+  @Get('trending')
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      exceptionFactory: (errors) => {
+        const hasPeriodError = errors.some((error) => error.property === 'period');
+
+        return new BadRequestException({
+          error: hasPeriodError
+            ? {
+                code: 'INVALID_PERIOD',
+                message: '유효하지 않은 집계 기간입니다.',
+              }
+            : {
+                code: 'INVALID_PARAMETER',
+                message: '잘못된 요청입니다.',
+              },
+        });
+      },
+    }),
+  )
+  @ApiOperation({ summary: '요즘 뜨는 동네 조회' })
+  @ApiOkResponse({
+    description: '요즘 뜨는 동네 조회 성공',
+    type: TrendingRegionsResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '입력값 검증 실패',
+    content: {
+      'application/json': {
+        examples: {
+          invalidPeriod: {
+            summary: '집계 기간 오류',
+            value: {
+              error: {
+                code: 'INVALID_PERIOD',
+                message: '유효하지 않은 집계 기간입니다.',
+              },
+            },
+          },
+          invalidParameter: {
+            summary: '요청 파라미터 오류',
+            value: {
+              error: {
+                code: 'INVALID_PARAMETER',
+                message: '잘못된 요청입니다.',
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  findTrendingRegions(
+    @Query() query: TrendingRegionsQueryDto,
+  ): Promise<TrendingRegionsResponseDto> {
+    return this.regionService.findTrendingRegions(query);
   }
 
   @ApiOperation({ summary: '법정동 코드로 지역 조회 (행정동 매핑 포함)' })
