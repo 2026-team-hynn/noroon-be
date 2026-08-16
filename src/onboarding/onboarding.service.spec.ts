@@ -115,4 +115,96 @@ describe('OnboardingService', () => {
       updated_at: '2026-05-01T12:10:00.000Z',
     });
   });
+
+  it('updates onboarding information by session id', async () => {
+    const onboarding = {
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      depositBudget: 5000,
+      monthlyBudget: 80,
+      residencePeriodMonths: 24,
+      targetStationId: 'station_0001',
+      targetStationName: '강남역',
+      maxCommuteMinutes: 40,
+    } as Onboarding;
+
+    onboardingRepository.findOne.mockResolvedValue(onboarding);
+    onboardingRepository.save.mockResolvedValue(onboarding);
+
+    await expect(
+      service.updateOnboarding('550e8400-e29b-41d4-a716-446655440000', {
+        deposit_budget: 7000,
+        monthly_budget: 90,
+        residence_period_months: 18,
+        target_station_id: 'station_0028',
+        target_station_name: '잠실역',
+        max_commute_minutes: null,
+      }),
+    ).resolves.toEqual({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      message: '온보딩 정보가 수정되었습니다.',
+    });
+    expect(onboardingRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositBudget: 7000,
+        monthlyBudget: 90,
+        residencePeriodMonths: 18,
+        targetStationId: 'station_0028',
+        targetStationName: '잠실역',
+        maxCommuteMinutes: null,
+      }),
+    );
+  });
+
+  it('keeps existing values when update fields are omitted', async () => {
+    const onboarding = {
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      depositBudget: 5000,
+      monthlyBudget: 80,
+      residencePeriodMonths: 24,
+      targetStationId: 'station_0001',
+      targetStationName: '강남역',
+      maxCommuteMinutes: 40,
+    } as Onboarding;
+
+    onboardingRepository.findOne.mockResolvedValue(onboarding);
+    onboardingRepository.save.mockResolvedValue(onboarding);
+
+    await service.updateOnboarding('550e8400-e29b-41d4-a716-446655440000', {
+      monthly_budget: 100,
+    });
+
+    expect(onboardingRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositBudget: 5000,
+        monthlyBudget: 100,
+        residencePeriodMonths: 24,
+        targetStationId: 'station_0001',
+        targetStationName: '강남역',
+        maxCommuteMinutes: 40,
+      }),
+    );
+  });
+
+  it('throws ONBOARDING_NOT_FOUND when updating missing onboarding information', async () => {
+    onboardingRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.updateOnboarding('550e8400-e29b-41d4-a716-446655440000', {
+        monthly_budget: 100,
+      }),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('throws ONBOARDING_UPDATE_FAILED when onboarding update fails', async () => {
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+    } as Onboarding);
+    onboardingRepository.save.mockRejectedValue(new Error('update failed'));
+
+    await expect(
+      service.updateOnboarding('550e8400-e29b-41d4-a716-446655440000', {
+        monthly_budget: 100,
+      }),
+    ).rejects.toThrow(InternalServerErrorException);
+  });
 });
