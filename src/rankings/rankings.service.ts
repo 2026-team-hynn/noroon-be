@@ -13,6 +13,7 @@ import { RankingItemResponseDto, RankingsResponseDto } from './dto/rankings-resp
 const SEOUL_SIDO_CODE = '11';
 const DEFAULT_PAGE = 1;
 const DEFAULT_SIZE = 20;
+const SUBWAY_LINE_KEYWORD_REGEX = /^0?(\d+)\s*호?선?$/;
 
 type RankingRow = {
   region_code: string;
@@ -27,6 +28,12 @@ type RankingRow = {
   convenience_score: number;
   traffic_score: number;
   base_score: number;
+};
+
+type SubwayLineContext = {
+  filterRegionCodes: string[] | null;
+  linesByRegionCode: Map<string, string[]>;
+  filterLine: string | null;
 };
 
 @Injectable()
@@ -61,15 +68,26 @@ export class RankingsService {
       await this.assertSessionExists(query.session_id);
     }
 
-    const [targetStation, subwayRegionCodes, rows] = await Promise.all([
+    const [targetStation, subwayLineContext, rows] = await Promise.all([
       this.findTargetStation(query.session_id),
-      this.findRegionCodesBySubwayLine(query.subway_line),
+      this.findSubwayLineContext(query),
       this.findRankingRows(query),
     ]);
-    const subwayRegionCodeSet = subwayRegionCodes ? new Set(subwayRegionCodes) : null;
+    const subwayRegionCodeSet = subwayLineContext.filterRegionCodes
+      ? new Set(subwayLineContext.filterRegionCodes)
+      : null;
     const rankings = rows
       .filter((row) => !subwayRegionCodeSet || subwayRegionCodeSet.has(row.region_code))
-      .map((row) => this.toRankingItem(row, category, targetStation, query))
+      .map((row) =>
+        this.toRankingItem(
+          row,
+          category,
+          targetStation,
+          query,
+          subwayLineContext.linesByRegionCode.get(row.region_code) ?? [],
+          subwayLineContext.filterLine,
+        ),
+      )
       .sort((a, b) => this.compareRankingItems(a, b, sort))
       .map((item, index) => ({
         ...item,
@@ -80,6 +98,7 @@ export class RankingsService {
 
     return {
       category,
+      keyword: query.keyword?.trim() || null,
       page,
       size,
       total_count: totalCount,
@@ -88,10 +107,12 @@ export class RankingsService {
         region_code: item.region_code,
         region_name: item.region_name,
         sigungu_name: item.sigungu_name,
+        sigungu_code: item.sigungu_code,
         score: item.score,
         average_monthly_rent: item.average_monthly_rent,
         commute_minutes: item.commute_minutes,
         scores: item.scores,
+        matched_subway_lines: item.matched_subway_lines,
       })),
     };
   }
@@ -150,26 +171,60 @@ export class RankingsService {
       });
     }
 
+    const keyword = query.keyword?.trim();
+    const keywordSubwayLine = this.parseSubwayLineKeyword(keyword);
+    if (keyword && !query.sigungu_code && !keywordSubwayLine) {
+      queryBuilder.andWhere('region.sigungu_name LIKE :keyword', {
+        keyword: `%${keyword}%`,
+      });
+    }
+
     return queryBuilder.getRawMany<RankingRow>();
   }
 
-  private async findRegionCodesBySubwayLine(subwayLine?: string): Promise<string[] | null> {
-    if (!subwayLine) {
-      return null;
+  private async findSubwayLineContext(query: RankingsQueryDto): Promise<SubwayLineContext> {
+    const normalizedLine = this.normalizeSubwayLine(
+      query.subway_line ?? this.parseSubwayLineKeyword(query.keyword),
+    );
+    const mappings =
+      (await this.stationRegionMappingRepository.find({
+        relations: ['station'],
+      })) ?? [];
+    const linesByRegionCode = new Map<string, string[]>();
+
+    for (const mapping of mappings) {
+      const lines = mapping.station.lines
+        .map((line) => this.normalizeSubwayLine(line))
+        .filter((line): line is string => line !== null);
+      const existingLines = linesByRegionCode.get(mapping.regionCode) ?? [];
+      linesByRegionCode.set(mapping.regionCode, [...new Set([...existingLines, ...lines])]);
     }
 
-    const normalizedLine = subwayLine.replace(/호선$/g, '');
-    const mappings = await this.stationRegionMappingRepository.find({
-      relations: ['station'],
-    });
+    if (!normalizedLine) {
+      return {
+        filterRegionCodes: null,
+        linesByRegionCode,
+        filterLine: null,
+      };
+    }
 
-    return [
+    const filterRegionCodes = [
       ...new Set(
         mappings
-          .filter((mapping) => mapping.station.lines.includes(normalizedLine))
+          .filter((mapping) =>
+            mapping.station.lines
+              .map((line) => this.normalizeSubwayLine(line))
+              .includes(normalizedLine),
+          )
           .map((mapping) => mapping.regionCode),
       ),
     ];
+
+    return {
+      filterRegionCodes,
+      linesByRegionCode,
+      filterLine: normalizedLine,
+    };
   }
 
   private toRankingItem(
@@ -177,6 +232,8 @@ export class RankingsService {
     category: RankingCategory,
     targetStation: Station | null,
     query: RankingsQueryDto,
+    subwayLines: string[],
+    filterLine: string | null,
   ): RankingItemResponseDto & { distance_km: number | null } {
     const scores = {
       traffic: this.toFrontendScore(row.traffic_score),
@@ -190,10 +247,12 @@ export class RankingsService {
       region_code: row.region_code,
       region_name: row.region_name,
       sigungu_name: row.sigungu_name,
+      sigungu_code: row.sigungu_code,
       score: this.getCategoryScore(row, category),
       average_monthly_rent: null,
       commute_minutes: this.calculateCommuteMinutes(row, targetStation),
       scores,
+      matched_subway_lines: filterLine ? subwayLines.filter((line) => line === filterLine) : [],
       distance_km: this.calculateDistanceKm(
         query.lat,
         query.lng,
@@ -339,6 +398,30 @@ export class RankingsService {
     const numberValue = Number(value);
 
     return Number.isNaN(numberValue) ? null : numberValue;
+  }
+
+  private parseSubwayLineKeyword(keyword?: string): string | null {
+    if (!keyword) {
+      return null;
+    }
+
+    const match = keyword.trim().match(SUBWAY_LINE_KEYWORD_REGEX);
+
+    if (!match) {
+      return null;
+    }
+
+    return this.normalizeSubwayLine(match[1]);
+  }
+
+  private normalizeSubwayLine(line?: string | null): string | null {
+    if (!line) {
+      return null;
+    }
+
+    const normalizedLine = line.trim().replace(/호선$/g, '').replace(/^0+/, '');
+
+    return normalizedLine || null;
   }
 
   private async assertSessionExists(sessionId: string): Promise<void> {
