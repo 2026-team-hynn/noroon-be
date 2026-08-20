@@ -95,6 +95,7 @@ describe('RankingsService', () => {
 
     expect(response).toEqual({
       category: 'overall',
+      keyword: null,
       page: 1,
       size: 20,
       total_count: 2,
@@ -103,10 +104,12 @@ describe('RankingsService', () => {
           rank: 1,
           region_code: '1130510100',
           region_name: '수유동',
+          sigungu_code: '11305',
           sigungu_name: '강북구',
           score: 90,
           average_monthly_rent: null,
           commute_minutes: null,
+          matched_subway_lines: [],
           scores: {
             traffic: 70,
             convenience: 70,
@@ -118,10 +121,12 @@ describe('RankingsService', () => {
           rank: 2,
           region_code: '1174010700',
           region_name: '암사동',
+          sigungu_code: '11740',
           sigungu_name: '강동구',
           score: 82,
           average_monthly_rent: null,
           commute_minutes: null,
+          matched_subway_lines: [],
           scores: {
             traffic: 43,
             convenience: 58,
@@ -179,6 +184,88 @@ describe('RankingsService', () => {
 
     expect(response.total_count).toBe(1);
     expect(response.rankings[0].region_code).toBe('1130510100');
+    expect(response.rankings[0].matched_subway_lines).toEqual(['4']);
+  });
+
+  it('filters rankings by subway line keyword', async () => {
+    queryBuilder.getRawMany.mockResolvedValue([
+      {
+        region_code: '1174010700',
+        region_name: '암사동',
+        sigungu_name: '강동구',
+        sido_code: '11',
+        sigungu_code: '11740',
+        center_lat: null,
+        center_lng: null,
+        noise_score: 0.82,
+        safety_score: 0.58,
+        convenience_score: 0.58,
+        traffic_score: 0.43,
+        base_score: 0.82,
+      },
+      {
+        region_code: '1130510100',
+        region_name: '수유동',
+        sigungu_name: '강북구',
+        sido_code: '11',
+        sigungu_code: '11305',
+        center_lat: null,
+        center_lng: null,
+        noise_score: 0.7,
+        safety_score: 0.7,
+        convenience_score: 0.7,
+        traffic_score: 0.7,
+        base_score: 0.9,
+      },
+    ]);
+    stationRegionMappingRepository.find.mockResolvedValue([
+      {
+        regionCode: '1130510100',
+        station: {
+          lines: ['4'],
+        },
+      } as StationRegionMapping,
+    ]);
+
+    const response = await service.findRankings({
+      keyword: '4호선',
+    });
+
+    expect(response.keyword).toBe('4호선');
+    expect(response.total_count).toBe(1);
+    expect(response.rankings[0].region_code).toBe('1130510100');
+    expect(response.rankings[0].rank).toBe(1);
+    expect(response.rankings[0].matched_subway_lines).toEqual(['4']);
+  });
+
+  it('filters rankings by sigungu keyword', async () => {
+    queryBuilder.getRawMany.mockResolvedValue([
+      {
+        region_code: '1130510100',
+        region_name: '수유동',
+        sigungu_name: '강북구',
+        sido_code: '11',
+        sigungu_code: '11305',
+        center_lat: null,
+        center_lng: null,
+        noise_score: 0.7,
+        safety_score: 0.7,
+        convenience_score: 0.7,
+        traffic_score: 0.7,
+        base_score: 0.9,
+      },
+    ]);
+
+    const response = await service.findRankings({
+      keyword: '강북구',
+    });
+
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith('region.sigungu_name LIKE :keyword', {
+      keyword: '%강북구%',
+    });
+    expect(response.keyword).toBe('강북구');
+    expect(response.total_count).toBe(1);
+    expect(response.rankings[0].rank).toBe(1);
   });
 
   it('calculates commute minutes when session has target station', async () => {

@@ -37,6 +37,15 @@ export class RankingsQueryDto {
   category?: RankingCategory;
 
   @ApiProperty({
+    example: '2호선',
+    description: '랭킹 검색어(지역구명 또는 지하철 호선)',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  keyword?: string;
+
+  @ApiProperty({
     example: '11',
     description: '시도 코드',
     required: false,
