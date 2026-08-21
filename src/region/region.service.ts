@@ -958,6 +958,12 @@ export class RegionService {
           score: summary ? this.toFrontendScore(summary.baseScore) : null,
           average_monthly_rent: null,
           commute_minutes: region ? this.calculateCommuteMinutes(region, targetStation) : null,
+          scores: {
+            traffic: this.toFrontendScore(summary?.trafficScore ?? 0),
+            convenience: this.toFrontendScore(summary?.convenienceScore ?? 0),
+            safety: this.toFrontendScore(summary?.safetyScore ?? 0),
+            noise: this.toFrontendScore(summary?.noiseScore ?? 0),
+          },
         };
       }),
     );

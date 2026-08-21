@@ -319,6 +319,20 @@ export class RegionDetailScoresResponseDto {
   base_score: number;
 }
 
+export class RegionDetailCategoryScoresResponseDto {
+  @ApiProperty({ example: 54, description: '교통 점수' })
+  traffic: number;
+
+  @ApiProperty({ example: 92, description: '생활 편의 점수' })
+  convenience: number;
+
+  @ApiProperty({ example: 92, description: '안전 점수' })
+  safety: number;
+
+  @ApiProperty({ example: 92, description: '소음 점수' })
+  noise: number;
+}
+
 export class RegionDetailRankPercentileResponseDto {
   @ApiProperty({
     example: 'top',
@@ -429,6 +443,12 @@ export class RegionDetailSimilarRegionResponseDto {
     nullable: true,
   })
   commute_minutes: number | null;
+
+  @ApiProperty({
+    description: '유사 지역 카테고리별 점수',
+    type: RegionDetailCategoryScoresResponseDto,
+  })
+  scores: RegionDetailCategoryScoresResponseDto;
 }
 
 export class RegionDetailSimilarGroupsResponseDto {
