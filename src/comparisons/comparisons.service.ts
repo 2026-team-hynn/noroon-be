@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import { In, Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Session } from '../sessions/entities/session.entity';
@@ -23,8 +24,50 @@ const SEOUL_SIDO_CODE = '11';
 const COMPARISON_SCORING_VERSION = 'be-comparison-v1';
 const COMPARISON_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
 const DEFAULT_RENT_BY_HOUSING_TYPE = ['villa', 'officetel', 'apartment'];
+const AI_SUMMARY_REQUEST_TIMEOUT_MS = 10000;
 
 type ComparisonCategory = (typeof COMPARISON_CATEGORIES)[number];
+
+interface AiFeatureResponse {
+  region_code: string;
+  region_name: string;
+  data_version?: string;
+  feature_version?: string;
+  model_version?: string;
+  noise_score?: number | null;
+  safety_score?: number | null;
+  convenience_score?: number | null;
+  traffic_score?: number | null;
+  base_score?: number | null;
+}
+
+interface AiHousingVisualizationResponse {
+  region_code: string;
+  region_name: string;
+  data_period_start?: string;
+  data_period_end?: string;
+  housing?: {
+    officetel?: {
+      count: number;
+      value: number | null;
+    };
+    rowhouse?: {
+      count: number;
+      value: number | null;
+    };
+    apartment?: {
+      count: number;
+      value: number | null;
+    };
+  };
+}
+
+interface AiSummaryResponse {
+  summary_type: 'single' | 'comparison';
+  summary: string;
+  mentioned_metrics?: string[];
+  data_warning?: boolean;
+}
 
 @Injectable()
 export class ComparisonsService {
@@ -40,6 +83,9 @@ export class ComparisonsService {
 
     @InjectRepository(Region)
     private readonly regionRepository: Repository<Region>,
+
+    @InjectRepository(RegionSnapshot)
+    private readonly regionSnapshotRepository: Repository<RegionSnapshot>,
 
     @InjectRepository(RegionSummary)
     private readonly regionSummaryRepository: Repository<RegionSummary>,
@@ -79,6 +125,7 @@ export class ComparisonsService {
 
     const comparisonId = randomUUID();
     const firstSummary = summaries[0] ?? null;
+    const aiSummary = await this.findAiSummary(regionCodes);
 
     await this.comparisonLogRepository.save({
       comparisonId,
@@ -86,6 +133,7 @@ export class ComparisonsService {
       regionCodes,
       featureVersion: firstSummary?.featureVersion ?? null,
       modelVersion: firstSummary?.modelVersion ?? COMPARISON_SCORING_VERSION,
+      aiSummary,
     });
 
     return {
@@ -107,15 +155,18 @@ export class ComparisonsService {
       });
     }
 
-    const [regions, summaries, targetStation] = await Promise.all([
-      this.findRegions(comparison.regionCodes),
-      this.regionSummaryRepository.find({
-        where: {
-          regionCode: In(comparison.regionCodes),
-        },
-      }),
-      this.findTargetStation(comparison.sessionId),
-    ]);
+    const [regions, summaries, targetStation, aiFeatures, aiHousingVisualizations] =
+      await Promise.all([
+        this.findRegions(comparison.regionCodes),
+        this.regionSummaryRepository.find({
+          where: {
+            regionCode: In(comparison.regionCodes),
+          },
+        }),
+        this.findTargetStation(comparison.sessionId),
+        this.findAiFeatureMap(comparison.regionCodes),
+        this.findAiHousingVisualizationMap(comparison.regionCodes),
+      ]);
     const regionMap = new Map(regions.map((region) => [region.regionCode, region]));
     const summaryMap = new Map(summaries.map((summary) => [summary.regionCode, summary]));
     const responseRegions = await Promise.all(
@@ -131,7 +182,13 @@ export class ComparisonsService {
           });
         }
 
-        return this.toComparisonRegion(region, summaryMap.get(regionCode) ?? null, targetStation);
+        return this.toComparisonRegion(
+          region,
+          summaryMap.get(regionCode) ?? null,
+          targetStation,
+          aiFeatures.get(regionCode) ?? null,
+          aiHousingVisualizations.get(regionCode) ?? null,
+        );
       }),
     );
 
@@ -139,7 +196,7 @@ export class ComparisonsService {
       comparison_id: comparison.comparisonId,
       regions: responseRegions,
       category_top_regions: this.findCategoryTopRegions(responseRegions),
-      ai_summary: this.buildComparisonSummary(responseRegions),
+      ai_summary: comparison.aiSummary ?? this.buildComparisonSummary(responseRegions),
     };
   }
 
@@ -167,29 +224,75 @@ export class ComparisonsService {
     region: Region,
     summary: RegionSummary | null,
     targetStation: Station | null,
+    aiFeature: AiFeatureResponse | null,
+    aiHousingVisualization: AiHousingVisualizationResponse | null,
   ): Promise<ComparisonRegionResponseDto> {
+    const rentByHousingType = this.toComparisonRentByHousingType(aiHousingVisualization);
+
     return {
       region_code: region.regionCode,
       region_name: region.regionName,
       sigungu_name: region.sigunguName,
-      score: this.toFrontendScore(summary?.baseScore),
-      average_monthly_rent: null,
+      score: this.toFrontendScore(aiFeature?.base_score ?? summary?.baseScore),
+      average_monthly_rent: this.calculateAverageMonthlyRent(rentByHousingType),
       commute_minutes: this.calculateCommuteMinutes(region, targetStation),
-      scores: this.toComparisonScores(summary),
-      rent_by_housing_type: DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
-        housing_type: housingType,
-        average_monthly_rent: null,
-      })),
+      scores: this.toComparisonScores(summary, aiFeature),
+      rent_by_housing_type: rentByHousingType,
       nearby_stations: await this.findNearbyStations(region.regionCode),
     };
   }
 
-  private toComparisonScores(summary: RegionSummary | null): ComparisonScoresResponseDto {
+  private toComparisonRentByHousingType(
+    housingVisualization: AiHousingVisualizationResponse | null,
+  ): ComparisonRegionResponseDto['rent_by_housing_type'] {
+    if (!housingVisualization) {
+      return DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
+        housing_type: housingType,
+        average_monthly_rent: null,
+      }));
+    }
+
+    return [
+      {
+        housing_type: 'villa',
+        average_monthly_rent: housingVisualization.housing?.rowhouse?.value ?? null,
+      },
+      {
+        housing_type: 'officetel',
+        average_monthly_rent: housingVisualization.housing?.officetel?.value ?? null,
+      },
+      {
+        housing_type: 'apartment',
+        average_monthly_rent: housingVisualization.housing?.apartment?.value ?? null,
+      },
+    ];
+  }
+
+  private calculateAverageMonthlyRent(
+    rentByHousingType: ComparisonRegionResponseDto['rent_by_housing_type'],
+  ): number | null {
+    const rents = rentByHousingType
+      .map((rent) => rent.average_monthly_rent)
+      .filter((rent): rent is number => rent !== null);
+
+    if (rents.length === 0) {
+      return null;
+    }
+
+    const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
+
+    return Math.round(averageRent * 10) / 10;
+  }
+
+  private toComparisonScores(
+    summary: RegionSummary | null,
+    aiFeature: AiFeatureResponse | null,
+  ): ComparisonScoresResponseDto {
     return {
-      traffic: this.toFrontendScore(summary?.trafficScore),
-      convenience: this.toFrontendScore(summary?.convenienceScore),
-      safety: this.toFrontendScore(summary?.safetyScore),
-      noise: this.toFrontendScore(summary?.noiseScore),
+      traffic: this.toFrontendScore(aiFeature?.traffic_score ?? summary?.trafficScore),
+      convenience: this.toFrontendScore(aiFeature?.convenience_score ?? summary?.convenienceScore),
+      safety: this.toFrontendScore(aiFeature?.safety_score ?? summary?.safetyScore),
+      noise: this.toFrontendScore(aiFeature?.noise_score ?? summary?.noiseScore),
     };
   }
 
@@ -326,6 +429,111 @@ export class ComparisonsService {
     return Math.round(normalizedValue);
   }
 
+  private async findAiFeatureMap(regionCodes: string[]): Promise<Map<string, AiFeatureResponse>> {
+    const features = await Promise.all(
+      regionCodes.map((regionCode) => this.findAiFeature(regionCode)),
+    );
+
+    return new Map(
+      features
+        .filter((feature): feature is AiFeatureResponse => feature !== null)
+        .map((feature) => [feature.region_code, feature]),
+    );
+  }
+
+  private async findAiFeature(regionCode: string): Promise<AiFeatureResponse | null> {
+    const snapshot = await this.regionSnapshotRepository.findOne({
+      where: { regionCode },
+      select: ['featureSnapshot'],
+    });
+    const featureSnapshot = snapshot?.featureSnapshot as AiFeatureResponse | null | undefined;
+
+    if (featureSnapshot) {
+      return featureSnapshot;
+    }
+
+    return null;
+  }
+
+  private async findAiHousingVisualizationMap(
+    regionCodes: string[],
+  ): Promise<Map<string, AiHousingVisualizationResponse>> {
+    const visualizations = await Promise.all(
+      regionCodes.map((regionCode) => this.findAiHousingVisualization(regionCode)),
+    );
+
+    return new Map(
+      visualizations
+        .filter(
+          (visualization): visualization is AiHousingVisualizationResponse =>
+            visualization !== null,
+        )
+        .map((visualization) => [visualization.region_code, visualization]),
+    );
+  }
+
+  private async findAiHousingVisualization(
+    regionCode: string,
+  ): Promise<AiHousingVisualizationResponse | null> {
+    const snapshot = await this.regionSnapshotRepository.findOne({
+      where: { regionCode },
+      select: ['housingSnapshot'],
+    });
+    const housingSnapshot = snapshot?.housingSnapshot as
+      | AiHousingVisualizationResponse
+      | null
+      | undefined;
+
+    if (housingSnapshot) {
+      return housingSnapshot;
+    }
+
+    return null;
+  }
+
+  private async findAiSummary(regionCodes: string[]): Promise<string | null> {
+    const aiServerBaseUrl = this.getAiServerApiBaseUrl();
+
+    if (!aiServerBaseUrl) {
+      return null;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), AI_SUMMARY_REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(`${aiServerBaseUrl}/regions/ai-summary`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ region_codes: regionCodes }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      const summary = (await response.json()) as AiSummaryResponse;
+
+      return summary.summary ?? null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private getAiServerApiBaseUrl(): string | null {
+    const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
+
+    if (!aiServerBaseUrl) {
+      return null;
+    }
+
+    return /\/api\/v\d+$/i.test(aiServerBaseUrl) ? aiServerBaseUrl : `${aiServerBaseUrl}/api/v1`;
+  }
   private toNullableNumber(value: number | string | null): number | null {
     if (value === null) {
       return null;

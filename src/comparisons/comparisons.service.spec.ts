@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Session } from '../sessions/entities/session.entity';
@@ -15,11 +16,13 @@ describe('ComparisonsService', () => {
   let sessionRepository: jest.Mocked<Pick<Repository<Session>, 'exists'>>;
   let onboardingRepository: jest.Mocked<Pick<Repository<Onboarding>, 'findOne'>>;
   let regionRepository: jest.Mocked<Pick<Repository<Region>, 'find'>>;
+  let regionSnapshotRepository: jest.Mocked<Pick<Repository<RegionSnapshot>, 'findOne'>>;
   let regionSummaryRepository: jest.Mocked<Pick<Repository<RegionSummary>, 'find'>>;
   let stationRepository: jest.Mocked<Pick<Repository<Station>, 'findOne'>>;
   let stationRegionMappingRepository: jest.Mocked<Pick<Repository<StationRegionMapping>, 'find'>>;
 
   beforeEach(() => {
+    delete process.env.AI_SERVER_BASE_URL;
     comparisonLogRepository = {
       save: jest.fn(),
       findOne: jest.fn(),
@@ -33,6 +36,10 @@ describe('ComparisonsService', () => {
     regionRepository = {
       find: jest.fn(),
     };
+    regionSnapshotRepository = {
+      findOne: jest.fn(),
+    };
+    regionSnapshotRepository.findOne.mockResolvedValue(null);
     regionSummaryRepository = {
       find: jest.fn(),
     };
@@ -48,6 +55,7 @@ describe('ComparisonsService', () => {
       sessionRepository as unknown as Repository<Session>,
       onboardingRepository as unknown as Repository<Onboarding>,
       regionRepository as unknown as Repository<Region>,
+      regionSnapshotRepository as unknown as Repository<RegionSnapshot>,
       regionSummaryRepository as unknown as Repository<RegionSummary>,
       stationRepository as unknown as Repository<Station>,
       stationRegionMappingRepository as unknown as Repository<StationRegionMapping>,

@@ -28,6 +28,9 @@ export class ComparisonLog {
   @Column({ name: 'model_version', type: 'varchar', length: 50, nullable: true })
   modelVersion: string | null;
 
+  @Column({ name: 'ai_summary', type: 'text', nullable: true })
+  aiSummary: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 
