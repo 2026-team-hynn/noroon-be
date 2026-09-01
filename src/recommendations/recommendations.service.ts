@@ -1,9 +1,10 @@
 import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
@@ -24,6 +25,32 @@ interface RecommendationPayload extends RecommendationResultResponseDto {
   weights: Record<RecommendationPriorityCategory, number>;
   data_version: string | null;
   scoring_version: string;
+}
+
+interface AiFeatureResponse {
+  region_code: string;
+  region_name: string;
+  data_version?: string;
+  feature_version?: string;
+  noise_score?: number | null;
+  safety_score?: number | null;
+  convenience_score?: number | null;
+  traffic_score?: number | null;
+  base_score?: number | null;
+}
+
+interface RecommendationCandidate {
+  regionCode: string;
+  regionName: string;
+  sigunguName: string | null;
+  region: Region;
+  summary: string | null;
+  trafficScore: number | null | undefined;
+  convenienceScore: number | null | undefined;
+  safetyScore: number | null | undefined;
+  noiseScore: number | null | undefined;
+  baseScore: number | null | undefined;
+  featureVersion: string | null;
 }
 
 interface Persona {
@@ -141,6 +168,9 @@ export class RecommendationsService {
     @InjectRepository(Region)
     private readonly regionRepository: Repository<Region>,
 
+    @InjectRepository(RegionSnapshot)
+    private readonly regionSnapshotRepository: Repository<RegionSnapshot>,
+
     @InjectRepository(RegionSummary)
     private readonly regionSummaryRepository: Repository<RegionSummary>,
 
@@ -163,9 +193,13 @@ export class RecommendationsService {
     ]);
     const targetStation = await this.findTargetStation(onboarding);
     const weights = this.toPriorityWeights(body.priority_categories);
-    const recommendations = summaries
-      .filter((summary) => summary.region?.sidoCode === SEOUL_SIDO_CODE)
-      .map((summary) => this.toRecommendationItem(summary, weights, targetStation))
+    const summaryCandidates = this.toSummaryCandidates(summaries);
+    const candidates =
+      summaryCandidates.length > 0
+        ? summaryCandidates
+        : await this.findAiRecommendationCandidates();
+    const recommendations = candidates
+      .map((candidate) => this.toRecommendationItem(candidate, weights, targetStation))
       .sort((a, b) => b.matching_score - a.matching_score)
       .slice(0, RECOMMENDATION_LIMIT)
       .map((item, index) => ({
@@ -184,7 +218,7 @@ export class RecommendationsService {
 
     const requestId = randomUUID();
     const persona = this.buildPersona(body.priority_categories);
-    const dataVersion = summaries[0]?.featureVersion ?? null;
+    const dataVersion = candidates[0]?.featureVersion ?? null;
     const payload: RecommendationPayload = {
       request_id: requestId,
       session_id: body.session_id,
@@ -274,35 +308,101 @@ export class RecommendationsService {
   }
 
   private toRecommendationItem(
-    summary: RegionSummary,
+    candidate: RecommendationCandidate,
     weights: Record<RecommendationPriorityCategory, number>,
     targetStation: Station | null,
   ): RecommendationItemResponseDto {
-    const categoryScores = this.toCategoryScores(summary);
+    const categoryScores = this.toCategoryScores(candidate);
     const matchingScore = Object.entries(weights).reduce((score, [category, weight]) => {
       return score + categoryScores[category as RecommendationPriorityCategory] * weight;
     }, 0);
 
     return {
       rank: 0,
-      region_code: summary.regionCode,
-      region_name: summary.region.regionName,
-      sigungu_name: summary.region.sigunguName,
+      region_code: candidate.regionCode,
+      region_name: candidate.regionName,
+      sigungu_name: candidate.sigunguName,
       matching_score: Math.round(matchingScore),
       average_monthly_rent: null,
-      commute_minutes: this.calculateCommuteMinutes(summary.region, targetStation),
+      commute_minutes: this.calculateCommuteMinutes(candidate.region, targetStation),
       category_scores: categoryScores,
-      summary: summary.summary,
+      summary: candidate.summary,
     };
   }
 
-  private toCategoryScores(summary: RegionSummary): RecommendationCategoryScoresDto {
+  private toCategoryScores(candidate: RecommendationCandidate): RecommendationCategoryScoresDto {
     return {
-      traffic: this.toFrontendScore(summary.trafficScore),
-      convenience: this.toFrontendScore(summary.convenienceScore),
-      safety: this.toFrontendScore(summary.safetyScore),
-      noise: this.toFrontendScore(summary.noiseScore),
+      traffic: this.toFrontendScore(candidate.trafficScore),
+      convenience: this.toFrontendScore(candidate.convenienceScore),
+      safety: this.toFrontendScore(candidate.safetyScore),
+      noise: this.toFrontendScore(candidate.noiseScore),
     };
+  }
+
+  private toSummaryCandidates(summaries: RegionSummary[]): RecommendationCandidate[] {
+    return summaries
+      .filter((summary) => summary.region?.sidoCode === SEOUL_SIDO_CODE)
+      .map((summary) => ({
+        regionCode: summary.regionCode,
+        regionName: summary.region.regionName,
+        sigunguName: summary.region.sigunguName,
+        region: summary.region,
+        summary: summary.summary,
+        trafficScore: summary.trafficScore,
+        convenienceScore: summary.convenienceScore,
+        safetyScore: summary.safetyScore,
+        noiseScore: summary.noiseScore,
+        baseScore: summary.baseScore,
+        featureVersion: summary.featureVersion,
+      }));
+  }
+
+  private async findAiRecommendationCandidates(): Promise<RecommendationCandidate[]> {
+    const regions = await this.regionRepository.find({
+      where: { sidoCode: SEOUL_SIDO_CODE },
+    });
+
+    return this.findSnapshotRecommendationCandidates(regions);
+  }
+
+  private async findSnapshotRecommendationCandidates(
+    regions: Region[],
+  ): Promise<RecommendationCandidate[]> {
+    const snapshots = await this.regionSnapshotRepository.find({
+      where: {
+        regionCode: In(regions.map((region) => region.regionCode)),
+      },
+    });
+    const snapshotMap = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
+
+    const candidates: Array<RecommendationCandidate | null> = regions.map((region) => {
+      const feature = snapshotMap.get(region.regionCode)?.featureSnapshot as
+        | AiFeatureResponse
+        | null
+        | undefined;
+
+      if (!feature) {
+        return null;
+      }
+
+      return {
+        regionCode: region.regionCode,
+        regionName: region.regionName,
+        sigunguName: region.sigunguName,
+        region,
+        summary: null,
+        trafficScore: feature.traffic_score,
+        convenienceScore: feature.convenience_score,
+        safetyScore: feature.safety_score,
+        noiseScore: feature.noise_score,
+        baseScore: feature.base_score,
+        featureVersion: feature.data_version ?? feature.feature_version ?? null,
+      };
+    });
+
+    return candidates.filter(
+      (candidate): candidate is RecommendationCandidate => candidate !== null,
+    );
   }
 
   private buildPersona(priorityCategories: RecommendationPriorityCategory[]): Persona {

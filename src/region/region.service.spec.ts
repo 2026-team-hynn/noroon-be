@@ -8,6 +8,7 @@ import { RegionSearchClickLog } from './entities/region-search-click-log.entity'
 import { SearchKeywordLog } from './entities/search-keyword-log.entity';
 import { StationRegionMapping } from './entities/station-region-mapping.entity';
 import { Region } from './entities/region.entity';
+import { RegionSnapshot } from './entities/region-snapshot.entity';
 import { RegionSummary } from './entities/region-summary.entity';
 import { RegionService } from './region.service';
 
@@ -35,6 +36,7 @@ describe('RegionService', () => {
   >;
   let regionMappingRepository: jest.Mocked<Pick<Repository<RegionMapping>, 'find'>>;
   let regionSummaryRepository: jest.Mocked<Pick<Repository<RegionSummary>, 'findOne'>>;
+  let regionSnapshotRepository: jest.Mocked<Pick<Repository<RegionSnapshot>, 'findOne'>>;
   let searchKeywordLogRepository: jest.Mocked<
     Pick<Repository<SearchKeywordLog>, 'save' | 'find' | 'delete'>
   >;
@@ -75,6 +77,9 @@ describe('RegionService', () => {
     regionSummaryRepository = {
       findOne: jest.fn(),
     };
+    regionSnapshotRepository = {
+      findOne: jest.fn(),
+    };
     searchKeywordLogRepository = {
       save: jest.fn(),
       find: jest.fn(),
@@ -103,6 +108,7 @@ describe('RegionService', () => {
       regionRepository as unknown as Repository<Region>,
       regionMappingRepository as unknown as Repository<RegionMapping>,
       regionSummaryRepository as unknown as Repository<RegionSummary>,
+      regionSnapshotRepository as unknown as Repository<RegionSnapshot>,
       searchKeywordLogRepository as unknown as Repository<SearchKeywordLog>,
       regionSearchClickLogRepository as unknown as Repository<RegionSearchClickLog>,
       stationRegionMappingRepository as unknown as Repository<StationRegionMapping>,
@@ -300,6 +306,159 @@ describe('RegionService', () => {
     expect(sessionRepository.exists).toHaveBeenCalledWith({
       where: { sessionId: '550e8400-e29b-41d4-a716-446655440000' },
     });
+  });
+
+  it('finds region detail from snapshot data', async () => {
+    regionRepository.findOne
+      .mockResolvedValueOnce({
+        regionCode: '1111010200',
+        regionName: '신교동',
+        sidoCode: '11',
+        sidoName: '서울특별시',
+        sigunguCode: '11110',
+        sigunguName: '종로구',
+        centerLat: '37.5788000',
+        centerLng: '126.9735000',
+      } as Region)
+      .mockResolvedValueOnce({
+        regionCode: '1111010400',
+        regionName: '효자동',
+        sidoCode: '11',
+        sidoName: '서울특별시',
+        sigunguCode: '11110',
+        sigunguName: '종로구',
+        centerLat: '37.5820000',
+        centerLng: '126.9719000',
+      } as Region);
+    regionSummaryRepository.findOne
+      .mockResolvedValueOnce({
+        summary: 'AI 점수 연동 지역',
+        noiseScore: 0,
+        safetyScore: 0,
+        convenienceScore: 0,
+        trafficScore: 0,
+        baseScore: 0,
+        featureVersion: 'fallback',
+      } as RegionSummary)
+      .mockResolvedValueOnce({
+        noiseScore: 0.7,
+        safetyScore: 0.8,
+        convenienceScore: 0.6,
+        trafficScore: 0.9,
+        baseScore: 0.85,
+      } as RegionSummary);
+    regionSnapshotRepository.findOne
+      .mockResolvedValueOnce({
+        featureSnapshot: {
+          region_code: '1111010200',
+          region_name: '신교동',
+          data_version: '2026.08',
+          noise_score: 84.96,
+          safety_score: 59.78,
+          convenience_score: 31.33,
+          traffic_score: 90.01,
+          base_score: 56.6,
+        },
+      } as RegionSnapshot)
+      .mockResolvedValueOnce({
+        recommendationSnapshot: {
+          region_code: '1111010200',
+          region_name: '신교동',
+          feature_version: '2026.08',
+          recommendations: {
+            score: [
+              {
+                region_code: '1111010400',
+                region_name: '효자동',
+                sigungu_code: '11110',
+                sigungu_name: '종로구',
+                rank: 1,
+                base_score: 85,
+                comparison_value: null,
+                difference: null,
+              },
+            ],
+            housing: [],
+            commute_bus: [],
+          },
+        },
+      } as RegionSnapshot)
+      .mockResolvedValueOnce({
+        housingSnapshot: {
+          region_code: '1111010200',
+          region_name: '신교동',
+          data_period_start: '2024-08',
+          data_period_end: '2025-07',
+          housing: {
+            officetel: {
+              count: 0,
+              value: null,
+            },
+            rowhouse: {
+              count: 3,
+              value: 686.67,
+            },
+            apartment: {
+              count: 0,
+              value: null,
+            },
+          },
+          seoul_average: {
+            officetel: 470.93,
+            rowhouse: 644.97,
+            apartment: 1791.25,
+          },
+        },
+      } as RegionSnapshot)
+      .mockResolvedValueOnce(null);
+    stationRegionMappingRepository.find.mockResolvedValue([]);
+
+    await expect(service.findRegionDetail('1111010200')).resolves.toMatchObject({
+      data_version: '2026.08',
+      score: 57,
+      average_monthly_rent: 686.7,
+      scores: {
+        noise: 85,
+        safety: 60,
+        convenience: 31,
+        traffic: 90,
+        base_score: 57,
+      },
+      rent_by_housing_type: [
+        {
+          housing_type: 'villa',
+          average_monthly_rent: 686.67,
+          seoul_average_monthly_rent: 644.97,
+        },
+        {
+          housing_type: 'officetel',
+          average_monthly_rent: null,
+          seoul_average_monthly_rent: 470.93,
+        },
+        {
+          housing_type: 'apartment',
+          average_monthly_rent: null,
+          seoul_average_monthly_rent: 1791.25,
+        },
+      ],
+      similar_regions: {
+        score: [
+          {
+            region_code: '1111010400',
+            region_name: '효자동',
+            sigungu_name: '종로구',
+            score: 85,
+            scores: {
+              traffic: 90,
+              convenience: 60,
+              safety: 80,
+              noise: 70,
+            },
+          },
+        ],
+      },
+    });
+    expect(regionSnapshotRepository.findOne).toHaveBeenCalled();
   });
 
   it('finds region analysis with summary fallback', async () => {

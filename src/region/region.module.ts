@@ -9,6 +9,7 @@ import { RegionSearchClickLog } from './entities/region-search-click-log.entity'
 import { SearchKeywordLog } from './entities/search-keyword-log.entity';
 import { StationRegionMapping } from './entities/station-region-mapping.entity';
 import { RegionSummary } from './entities/region-summary.entity';
+import { RegionSnapshot } from './entities/region-snapshot.entity';
 import { RegionService } from './region.service';
 import { RegionController } from './region.controller';
 import { SearchRegionsController } from './search-regions.controller';
@@ -19,6 +20,7 @@ import { SearchRegionsController } from './search-regions.controller';
       Region,
       RegionMapping,
       RegionSummary,
+      RegionSnapshot,
       RegionSearchClickLog,
       SearchKeywordLog,
       StationRegionMapping,

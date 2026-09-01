@@ -679,6 +679,41 @@ export class RegionAnalysisDemographicsResponseDto {
   age_groups: RegionAnalysisDemographicItemResponseDto[];
 
   @ApiPropertyOptional({
+    example: 12345,
+    description: '전체 인구',
+    nullable: true,
+  })
+  total: number | null;
+
+  @ApiPropertyOptional({
+    example: 11980,
+    description: '내국인 인구',
+    nullable: true,
+  })
+  domestic: number | null;
+
+  @ApiPropertyOptional({
+    example: 365,
+    description: '외국인 인구',
+    nullable: true,
+  })
+  foreign: number | null;
+
+  @ApiPropertyOptional({
+    example: 97.04,
+    description: '내국인 비율',
+    nullable: true,
+  })
+  domestic_ratio: number | null;
+
+  @ApiPropertyOptional({
+    example: 2.96,
+    description: '외국인 비율',
+    nullable: true,
+  })
+  foreign_ratio: number | null;
+
+  @ApiPropertyOptional({
     example: 3.1,
     description: '외국인 거주자 비율',
     nullable: true,

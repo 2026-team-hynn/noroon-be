@@ -2,6 +2,7 @@ import { InternalServerErrorException, NotFoundException } from '@nestjs/common'
 import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
@@ -19,10 +20,13 @@ describe('RecommendationsService', () => {
   >;
   let sessionRepository: jest.Mocked<Pick<Repository<Session>, 'exists'>>;
   let onboardingRepository: jest.Mocked<Pick<Repository<Onboarding>, 'findOne'>>;
+  let regionRepository: jest.Mocked<Pick<Repository<Region>, 'find'>>;
+  let regionSnapshotRepository: jest.Mocked<Pick<Repository<RegionSnapshot>, 'find'>>;
   let regionSummaryRepository: jest.Mocked<Pick<Repository<RegionSummary>, 'find'>>;
   let stationRepository: jest.Mocked<Pick<Repository<Station>, 'findOne'>>;
 
   beforeEach(() => {
+    delete process.env.AI_SERVER_BASE_URL;
     recommendationRequestLogRepository = {
       save: jest.fn(),
     };
@@ -36,6 +40,14 @@ describe('RecommendationsService', () => {
     onboardingRepository = {
       findOne: jest.fn(),
     };
+    regionRepository = {
+      find: jest.fn(),
+    };
+    regionRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository = {
+      find: jest.fn(),
+    };
+    regionSnapshotRepository.find.mockResolvedValue([]);
     regionSummaryRepository = {
       find: jest.fn(),
     };
@@ -48,7 +60,8 @@ describe('RecommendationsService', () => {
       recommendationResultCacheRepository as unknown as Repository<RecommendationResultCache>,
       sessionRepository as unknown as Repository<Session>,
       onboardingRepository as unknown as Repository<Onboarding>,
-      {} as Repository<Region>,
+      regionRepository as unknown as Repository<Region>,
+      regionSnapshotRepository as unknown as Repository<RegionSnapshot>,
       regionSummaryRepository as unknown as Repository<RegionSummary>,
       stationRepository as unknown as Repository<Station>,
     );
@@ -174,6 +187,86 @@ describe('RecommendationsService', () => {
     await expect(
       service.findRecommendationResult('550e8400-e29b-41d4-a716-446655440001'),
     ).resolves.toEqual(payload);
+  });
+
+  it('creates recommendation results from snapshot features when summary data is empty', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue(null);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionRepository.find.mockResolvedValue([
+      {
+        regionCode: '1111010200',
+        regionName: '신교동',
+        sigunguName: '종로구',
+        sidoCode: '11',
+        centerLat: '37.5788000',
+        centerLng: '126.9735000',
+      } as Region,
+      {
+        regionCode: '1111010400',
+        regionName: '효자동',
+        sigunguName: '종로구',
+        sidoCode: '11',
+        centerLat: '37.5820000',
+        centerLng: '126.9719000',
+      } as Region,
+    ]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      {
+        regionCode: '1111010200',
+        featureSnapshot: {
+          region_code: '1111010200',
+          region_name: '신교동',
+          data_version: '2026.08',
+          noise_score: 84.96,
+          safety_score: 59.78,
+          convenience_score: 31.33,
+          traffic_score: 90.01,
+          base_score: 56.6,
+        },
+      } as RegionSnapshot,
+      {
+        regionCode: '1111010400',
+        featureSnapshot: {
+          region_code: '1111010400',
+          region_name: '효자동',
+          data_version: '2026.08',
+          noise_score: 70,
+          safety_score: 80,
+          convenience_score: 60,
+          traffic_score: 50,
+          base_score: 65,
+        },
+      } as RegionSnapshot,
+    ]);
+
+    const response = await service.createRecommendation({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+    });
+
+    expect(response.recommendations).toEqual([
+      expect.objectContaining({
+        rank: 1,
+        region_code: '1111010200',
+        matching_score: 66,
+        category_scores: {
+          traffic: 90,
+          convenience: 31,
+          safety: 60,
+          noise: 85,
+        },
+      }),
+      expect.objectContaining({
+        rank: 2,
+        region_code: '1111010400',
+      }),
+    ]);
+    expect(recommendationRequestLogRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        featureVersion: '2026.08',
+      }),
+    );
   });
 
   it('throws SESSION_NOT_FOUND when session does not exist', async () => {
