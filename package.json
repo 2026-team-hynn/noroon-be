@@ -22,9 +22,11 @@
     "migration:run": "yarn typeorm migration:run",
     "migration:revert": "yarn typeorm migration:revert",
     "migration:show": "yarn typeorm migration:show",
+    "db:bootstrap": "ts-node -r tsconfig-paths/register src/scripts/bootstrap-database.ts",
     "seed:region": "ts-node -r tsconfig-paths/register src/scripts/seed-region.ts",
     "seed:region-boundaries": "ts-node -r tsconfig-paths/register src/scripts/seed-region-boundaries.ts",
     "seed:region-centers": "ts-node -r tsconfig-paths/register src/scripts/seed-region-centers.ts",
+    "seed:region-snapshots": "ts-node -r tsconfig-paths/register src/scripts/seed-region-snapshots.ts",
     "seed:station-region-mapping": "ts-node -r tsconfig-paths/register src/scripts/seed-station-region-mapping.ts",
     "seed:station": "ts-node -r tsconfig-paths/register src/scripts/seed-station.ts"
   },

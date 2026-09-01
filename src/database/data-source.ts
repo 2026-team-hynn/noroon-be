@@ -3,6 +3,7 @@ import * as dotenv from 'dotenv';
 import { DataSource } from 'typeorm';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionBoundary } from '../region/entities/region-boundary.entity';
 import { SearchKeywordLog } from '../region/entities/search-keyword-log.entity';
 import { RegionSearchClickLog } from '../region/entities/region-search-click-log.entity';
@@ -31,6 +32,7 @@ export default new DataSource({
     RegionBoundary,
     RegionMapping,
     RegionSummary,
+    RegionSnapshot,
     RegionSearchClickLog,
     SearchKeywordLog,
     StationRegionMapping,
