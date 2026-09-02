@@ -9,6 +9,7 @@ import { RegionSummary } from '../region/entities/region-summary.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
+import { toSupportedStationLines } from '../stations/station-line.util';
 import {
   ComparisonCategoryTopRegionsResponseDto,
   ComparisonNearbyStationResponseDto,
@@ -345,7 +346,7 @@ export class ComparisonsService {
     return mappings.map((mapping) => ({
       station_id: mapping.station.stationId,
       station_name: mapping.station.stationName,
-      lines: mapping.station.lines,
+      lines: toSupportedStationLines(mapping.station.lines),
     }));
   }
 

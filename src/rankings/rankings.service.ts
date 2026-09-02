@@ -7,6 +7,7 @@ import { RegionSummary } from '../region/entities/region-summary.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
+import { toSupportedStationLine } from '../stations/station-line.util';
 import { RankingCategory, RankingsQueryDto, RankingSort } from './dto/rankings-query.dto';
 import { RankingItemResponseDto, RankingsResponseDto } from './dto/rankings-response.dto';
 
@@ -421,7 +422,7 @@ export class RankingsService {
 
     const normalizedLine = line.trim().replace(/호선$/g, '').replace(/^0+/, '');
 
-    return normalizedLine || null;
+    return toSupportedStationLine(line) ?? toSupportedStationLine(normalizedLine) ?? null;
   }
 
   private async assertSessionExists(sessionId: string): Promise<void> {

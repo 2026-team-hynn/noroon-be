@@ -4,6 +4,7 @@ import { Like, Repository } from 'typeorm';
 import { SearchStationsQueryDto } from './dto/search-stations-query.dto';
 import { SearchStationsResponseDto, StationItemResponseDto } from './dto/station-response.dto';
 import { Station } from './entities/station.entity';
+import { toSupportedStationLines } from './station-line.util';
 
 @Injectable()
 export class StationsService {
@@ -41,7 +42,7 @@ export class StationsService {
     return {
       station_id: station.stationId,
       station_name: station.stationName,
-      lines: station.lines,
+      lines: toSupportedStationLines(station.lines),
       distance_km: this.calculateDistanceKm(station, query),
     };
   }

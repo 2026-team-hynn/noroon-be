@@ -4,6 +4,7 @@ import { Brackets, In, Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
+import { toSupportedStationLine, toSupportedStationLines } from '../stations/station-line.util';
 import {
   DeleteRecentRegionSearchDto,
   SaveRecentRegionSearchDto,
@@ -109,23 +110,22 @@ interface AiRegionRecommendationsResponse {
   };
 }
 
-interface AiComparisonScores {
-  noise_score?: number | null;
-  safety_score?: number | null;
-  convenience_score?: number | null;
-  traffic_score?: number | null;
-  base_score?: number | null;
-}
-
 interface AiComparisonResponse {
   region_code: string;
   region_name: string;
   sigungu_code?: string;
   sigungu_name?: string | null;
   feature_version?: string | null;
-  region?: AiComparisonScores;
-  sigungu_average?: AiComparisonScores;
-  seoul_average?: AiComparisonScores;
+  scores?: Partial<
+    Record<
+      'traffic' | 'convenience' | 'safety' | 'noise',
+      {
+        region_score?: number | null;
+        sigungu_average_score?: number | null;
+        seoul_average_score?: number | null;
+      }
+    >
+  >;
 }
 
 interface AiHousingVisualizationResponse {
@@ -813,7 +813,7 @@ export class RegionService {
       regionStations.push({
         station_id: station.stationId,
         station_name: station.stationName,
-        lines: station.lines,
+        lines: toSupportedStationLines(station.lines),
       });
       result.set(mapping.regionCode, regionStations);
     }
@@ -822,7 +822,7 @@ export class RegionService {
   }
 
   private normalizeLineKeyword(keyword: string): string {
-    return keyword.trim().replace(/호선$/g, '');
+    return toSupportedStationLine(keyword) ?? keyword.trim().replace(/호선$/g, '');
   }
 
   private validateSearchSort(sort: RegionSearchSort, query: SearchRegionsQueryDto): void {
@@ -970,7 +970,7 @@ export class RegionService {
       .map((mapping) => ({
         station_id: mapping.station.stationId,
         station_name: mapping.station.stationName,
-        lines: mapping.station.lines,
+        lines: toSupportedStationLines(mapping.station.lines),
         distance_km: this.calculateDistanceKm(
           centerLat ?? undefined,
           centerLng ?? undefined,
@@ -1362,12 +1362,6 @@ export class RegionService {
       return null;
     }
 
-    const scoreKey = this.toAiScoreKey(category);
-
-    if (!scoreKey) {
-      return null;
-    }
-
     const categoryPercentile = percentiles?.categories?.find(
       (item) => item.category_key === category,
     );
@@ -1401,7 +1395,10 @@ export class RegionService {
         comparison?.feature_version ??
         percentiles?.calculation_version ??
         null,
-      score: comparison?.region?.[scoreKey] ?? categoryPercentile?.category_score ?? null,
+      score:
+        this.getComparisonScore(comparison, category, 'region') ??
+        categoryPercentile?.category_score ??
+        null,
       percentile:
         categoryPercentile?.top_percent === null || categoryPercentile?.top_percent === undefined
           ? null
@@ -1410,9 +1407,9 @@ export class RegionService {
               percent: categoryPercentile.top_percent,
             },
       comparison: {
-        region_average: comparison?.region?.[scoreKey] ?? null,
-        sigungu_average: comparison?.sigungu_average?.[scoreKey] ?? null,
-        sido_average: comparison?.seoul_average?.[scoreKey] ?? null,
+        region_average: this.getComparisonScore(comparison, category, 'region'),
+        sigungu_average: this.getComparisonScore(comparison, category, 'sigungu'),
+        sido_average: this.getComparisonScore(comparison, category, 'seoul'),
       },
       metrics,
       summary: {
@@ -1545,6 +1542,24 @@ export class RegionService {
     return this.findRegionSnapshotData<AiComparisonResponse>(regionCode, 'comparisonSnapshot');
   }
 
+  private getComparisonScore(
+    comparison: AiComparisonResponse | null | undefined,
+    category: string,
+    scope: 'region' | 'sigungu' | 'seoul',
+  ): number | null {
+    const detailScoreKeyMap = {
+      region: 'region_score',
+      sigungu: 'sigungu_average_score',
+      seoul: 'seoul_average_score',
+    } as const;
+
+    return (
+      comparison?.scores?.[
+      category as 'traffic' | 'convenience' | 'safety' | 'noise'
+    ]?.[detailScoreKeyMap[scope]] ?? null
+    );
+  }
+
   private async findAiHousingVisualization(
     regionCode: string,
   ): Promise<AiHousingVisualizationResponse | null> {
@@ -1587,17 +1602,6 @@ export class RegionService {
     const value = snapshot?.[key] ?? null;
 
     return value as T | null;
-  }
-
-  private toAiScoreKey(category: string): keyof AiComparisonScores | null {
-    const scoreKeyMap: Record<string, keyof AiComparisonScores> = {
-      noise: 'noise_score',
-      safety: 'safety_score',
-      convenience: 'convenience_score',
-      traffic: 'traffic_score',
-    };
-
-    return scoreKeyMap[category] ?? null;
   }
 
   private toNullableNumber(value: number | string | null): number | null {
