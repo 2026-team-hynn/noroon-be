@@ -65,8 +65,7 @@ export class MapService {
         'summary.base_score AS score',
       ])
       .orderBy('mapping.admin_name', 'ASC')
-      .addOrderBy('region.region_name', 'ASC')
-      .limit(500);
+      .addOrderBy('region.region_name', 'ASC');
 
     queryBuilder.andWhere('region.sido_code = :sidoCode', {
       sidoCode: SEOUL_SIDO_CODE,
