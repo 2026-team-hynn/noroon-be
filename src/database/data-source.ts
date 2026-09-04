@@ -10,6 +10,7 @@ import { RegionSearchClickLog } from '../region/entities/region-search-click-log
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Region } from '../region/entities/region.entity';
 import { ComparisonLog } from '../comparisons/entities/comparison-log.entity';
+import { SigunguBoundary } from '../map/entities/sigungu-boundary.entity';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { RecommendationRequestLog } from '../recommendations/entities/recommendation-request-log.entity';
 import { RecommendationResultCache } from '../recommendations/entities/recommendation-result-cache.entity';
@@ -35,6 +36,7 @@ export default new DataSource({
     RegionSnapshot,
     RegionSearchClickLog,
     SearchKeywordLog,
+    SigunguBoundary,
     StationRegionMapping,
     Session,
     Onboarding,

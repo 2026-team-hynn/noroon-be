@@ -12,6 +12,15 @@ import {
 } from './dto/map-boundary-response.dto';
 import { MapRegionsQueryDto } from './dto/map-regions-query.dto';
 import { MapRegionItemResponseDto, MapRegionsResponseDto } from './dto/map-regions-response.dto';
+import {
+  MapSigunguBoundariesQueryDto,
+  MapSigunguBoundaryQueryDto,
+} from './dto/map-sigungu-boundary-query.dto';
+import {
+  MapSigunguBoundariesResponseDto,
+  MapSigunguBoundaryFeatureResponseDto,
+} from './dto/map-sigungu-boundary-response.dto';
+import { SigunguBoundary } from './entities/sigungu-boundary.entity';
 
 interface MapRegionRaw {
   region_code: string;
@@ -36,8 +45,27 @@ interface MapBoundaryRaw {
   geometry: GeoJsonGeometry | string;
 }
 
+interface MapSigunguBoundaryRaw {
+  sigungu_code: string;
+  sigungu_name: string;
+  sido_code: string;
+  sido_name: string;
+  center_lat: number | string | null;
+  center_lng: number | string | null;
+  geometry: GeoJsonGeometry | string;
+}
+
+interface Bounds {
+  minLng: number;
+  minLat: number;
+  maxLng: number;
+  maxLat: number;
+}
+
 const SEOUL_SIDO_CODE = '11';
 const REGION_CODE_PATTERN = /^\d{10}$/;
+const SIGUNGU_CODE_PATTERN = /^\d{5}$/;
+const SIMPLIFY_STEP = 8;
 
 @Injectable()
 export class MapService {
@@ -46,6 +74,8 @@ export class MapService {
     private readonly regionMappingRepository: Repository<RegionMapping>,
     @InjectRepository(RegionBoundary)
     private readonly regionBoundaryRepository: Repository<RegionBoundary>,
+    @InjectRepository(SigunguBoundary)
+    private readonly sigunguBoundaryRepository: Repository<SigunguBoundary>,
   ) {}
 
   async findMapRegions(query: MapRegionsQueryDto): Promise<MapRegionsResponseDto> {
@@ -193,6 +223,96 @@ export class MapService {
     return this.toBoundaryResponseDto(row, Boolean(query.include_score));
   }
 
+  async findSigunguBoundaries(
+    query: MapSigunguBoundariesQueryDto,
+  ): Promise<MapSigunguBoundariesResponseDto> {
+    const sidoCode = query.sido_code ?? SEOUL_SIDO_CODE;
+    const bounds = this.parseBounds(query.bounds);
+    const shouldSimplify = query.simplify ?? true;
+
+    const queryBuilder = this.sigunguBoundaryRepository
+      .createQueryBuilder('boundary')
+      .select([
+        'boundary.sigungu_code AS sigungu_code',
+        'boundary.sigungu_name AS sigungu_name',
+        'boundary.sido_code AS sido_code',
+        'boundary.sido_name AS sido_name',
+        'boundary.center_lat AS center_lat',
+        'boundary.center_lng AS center_lng',
+        'boundary.geometry AS geometry',
+      ])
+      .andWhere('boundary.sido_code = :sidoCode', { sidoCode });
+
+    if (bounds) {
+      queryBuilder
+        .andWhere('boundary.center_lng BETWEEN :minLng AND :maxLng', {
+          minLng: bounds.minLng,
+          maxLng: bounds.maxLng,
+        })
+        .andWhere('boundary.center_lat BETWEEN :minLat AND :maxLat', {
+          minLat: bounds.minLat,
+          maxLat: bounds.maxLat,
+        });
+    }
+
+    const rows = await queryBuilder
+      .orderBy('boundary.sigungu_name', 'ASC')
+      .getRawMany<MapSigunguBoundaryRaw>();
+
+    if (rows.length === 0) {
+      throw new NotFoundException({
+        error: {
+          code: 'SIGUNGU_BOUNDARY_NOT_FOUND',
+          message: '시군구 경계 정보를 찾을 수 없습니다.',
+        },
+      });
+    }
+
+    return {
+      type: 'FeatureCollection',
+      features: rows.map((row) => this.toSigunguBoundaryFeature(row, shouldSimplify)),
+    };
+  }
+
+  async findSigunguBoundary(
+    sigunguCode: string,
+    query: MapSigunguBoundaryQueryDto,
+  ): Promise<MapSigunguBoundaryFeatureResponseDto> {
+    if (!SIGUNGU_CODE_PATTERN.test(sigunguCode)) {
+      throw new BadRequestException({
+        error: {
+          code: 'INVALID_SIGUNGU_CODE',
+          message: '유효하지 않은 시군구 코드입니다.',
+        },
+      });
+    }
+
+    const row = await this.sigunguBoundaryRepository
+      .createQueryBuilder('boundary')
+      .select([
+        'boundary.sigungu_code AS sigungu_code',
+        'boundary.sigungu_name AS sigungu_name',
+        'boundary.sido_code AS sido_code',
+        'boundary.sido_name AS sido_name',
+        'boundary.center_lat AS center_lat',
+        'boundary.center_lng AS center_lng',
+        'boundary.geometry AS geometry',
+      ])
+      .andWhere('boundary.sigungu_code = :sigunguCode', { sigunguCode })
+      .getRawOne<MapSigunguBoundaryRaw>();
+
+    if (!row) {
+      throw new NotFoundException({
+        error: {
+          code: 'SIGUNGU_BOUNDARY_NOT_FOUND',
+          message: '시군구 경계 정보를 찾을 수 없습니다.',
+        },
+      });
+    }
+
+    return this.toSigunguBoundaryFeature(row, Boolean(query.simplify));
+  }
+
   private createBoundaryQueryBuilder(includeScore: boolean) {
     const queryBuilder = this.regionBoundaryRepository
       .createQueryBuilder('boundary')
@@ -266,5 +386,94 @@ export class MapService {
 
   private parseGeometry(geometry: GeoJsonGeometry | string): GeoJsonGeometry {
     return typeof geometry === 'string' ? (JSON.parse(geometry) as GeoJsonGeometry) : geometry;
+  }
+
+  private parseBounds(bounds?: string): Bounds | null {
+    if (!bounds) {
+      return null;
+    }
+
+    const values = bounds.split(',').map((value) => Number(value.trim()));
+
+    if (
+      values.length !== 4 ||
+      values.some((value) => Number.isNaN(value)) ||
+      values[0] >= values[2] ||
+      values[1] >= values[3] ||
+      values[0] < -180 ||
+      values[2] > 180 ||
+      values[1] < -90 ||
+      values[3] > 90
+    ) {
+      throw new BadRequestException({
+        error: {
+          code: 'INVALID_PARAMETER',
+          message: '잘못된 요청입니다.',
+        },
+      });
+    }
+
+    return {
+      minLng: values[0],
+      minLat: values[1],
+      maxLng: values[2],
+      maxLat: values[3],
+    };
+  }
+
+  private toSigunguBoundaryFeature(
+    row: MapSigunguBoundaryRaw,
+    shouldSimplify: boolean,
+  ): MapSigunguBoundaryFeatureResponseDto {
+    const geometry = this.parseGeometry(row.geometry);
+
+    return {
+      type: 'Feature',
+      properties: {
+        sigungu_code: row.sigungu_code,
+        sigungu_name: row.sigungu_name,
+        sido_code: row.sido_code,
+        sido_name: row.sido_name,
+        center_lat: row.center_lat === null ? null : Number(row.center_lat),
+        center_lng: row.center_lng === null ? null : Number(row.center_lng),
+      },
+      geometry: shouldSimplify ? this.simplifyGeometry(geometry) : geometry,
+    };
+  }
+
+  private simplifyGeometry(geometry: GeoJsonGeometry): GeoJsonGeometry {
+    if (geometry.type === 'Polygon') {
+      return {
+        type: geometry.type,
+        coordinates: geometry.coordinates.map((ring) => this.simplifyRing(ring)),
+      };
+    }
+
+    return {
+      type: geometry.type,
+      coordinates: geometry.coordinates.map((polygon) =>
+        polygon.map((ring) => this.simplifyRing(ring)),
+      ),
+    };
+  }
+
+  private simplifyRing(ring: number[][]): number[][] {
+    if (ring.length <= SIMPLIFY_STEP || ring.length <= 4) {
+      return ring;
+    }
+
+    const simplified = ring.filter((_, index) => index === 0 || index % SIMPLIFY_STEP === 0);
+    const last = ring[ring.length - 1];
+    const tail = simplified[simplified.length - 1];
+
+    if (tail[0] !== last[0] || tail[1] !== last[1]) {
+      simplified.push(last);
+    }
+
+    if (simplified.length < 4) {
+      return ring;
+    }
+
+    return simplified;
   }
 }

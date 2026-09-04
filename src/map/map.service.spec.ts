@@ -1,6 +1,7 @@
 import { Repository } from 'typeorm';
 import { RegionBoundary } from '../region/entities/region-boundary.entity';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
+import { SigunguBoundary } from './entities/sigungu-boundary.entity';
 import { MapService } from './map.service';
 
 type MockQueryBuilder = {
@@ -20,6 +21,7 @@ describe('MapService', () => {
   let service: MapService;
   let regionMappingRepository: jest.Mocked<Pick<Repository<RegionMapping>, 'createQueryBuilder'>>;
   let regionBoundaryRepository: jest.Mocked<Pick<Repository<RegionBoundary>, 'createQueryBuilder'>>;
+  let sigunguBoundaryRepository: jest.Mocked<Pick<Repository<SigunguBoundary>, 'createQueryBuilder'>>;
   let queryBuilder: MockQueryBuilder;
 
   beforeEach(() => {
@@ -41,10 +43,14 @@ describe('MapService', () => {
     regionBoundaryRepository = {
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
     };
+    sigunguBoundaryRepository = {
+      createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+    };
 
     service = new MapService(
       regionMappingRepository as unknown as Repository<RegionMapping>,
       regionBoundaryRepository as unknown as Repository<RegionBoundary>,
+      sigunguBoundaryRepository as unknown as Repository<SigunguBoundary>,
     );
   });
 
@@ -180,6 +186,63 @@ describe('MapService', () => {
       center_lng: 127.0152194,
       score: 82.5,
       geometry,
+    });
+  });
+
+  it('finds sigungu boundaries as GeoJSON FeatureCollection', async () => {
+    const geometry = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [
+          [127.0123, 37.5741],
+          [127.0131, 37.5762],
+          [127.0165, 37.5754],
+          [127.0123, 37.5741],
+        ],
+      ],
+    };
+
+    queryBuilder.getRawMany.mockResolvedValue([
+      {
+        sigungu_code: '11305',
+        sigungu_name: '강북구',
+        sido_code: '11',
+        sido_name: '서울특별시',
+        center_lat: '37.6397',
+        center_lng: '127.0256',
+        geometry,
+      },
+    ]);
+
+    await expect(service.findSigunguBoundaries({})).resolves.toEqual({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            sigungu_code: '11305',
+            sigungu_name: '강북구',
+            sido_code: '11',
+            sido_name: '서울특별시',
+            center_lat: 37.6397,
+            center_lng: 127.0256,
+          },
+          geometry,
+        },
+      ],
+    });
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith('boundary.sido_code = :sidoCode', {
+      sidoCode: '11',
+    });
+  });
+
+  it('rejects invalid sigungu code when finding a single sigungu boundary', async () => {
+    await expect(service.findSigunguBoundary('1130', {})).rejects.toMatchObject({
+      response: {
+        error: {
+          code: 'INVALID_SIGUNGU_CODE',
+        },
+      },
     });
   });
 });
