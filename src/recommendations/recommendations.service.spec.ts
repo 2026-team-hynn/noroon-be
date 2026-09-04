@@ -117,6 +117,36 @@ describe('RecommendationsService', () => {
         },
       } as RegionSummary,
     ]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1130510100',
+        regionName: '수유동',
+        sigunguName: '강북구',
+        centerLat: '37.6389000',
+        centerLng: '127.0255000',
+        noiseScore: 0.6,
+        safetyScore: 0.8,
+        convenienceScore: 0.9,
+        trafficScore: 0.95,
+        baseScore: 0.82,
+        featureVersion: '2026.06',
+        rowhouseRent: 50,
+      }),
+      createSnapshot({
+        regionCode: '1168010100',
+        regionName: '역삼동',
+        sigunguName: '강남구',
+        centerLat: '37.5001234',
+        centerLng: '127.0364567',
+        noiseScore: 0.5,
+        safetyScore: 0.7,
+        convenienceScore: 0.75,
+        trafficScore: 0.7,
+        baseScore: 0.7,
+        featureVersion: '2026.06',
+        rowhouseRent: 80,
+      }),
+    ]);
 
     const response = await service.createRecommendation({
       session_id: '550e8400-e29b-41d4-a716-446655440000',
@@ -156,7 +186,7 @@ describe('RecommendationsService', () => {
         regionCode: '1130510100',
         resultRegionCodes: ['1130510100', '1168010100'],
         featureVersion: '2026.06',
-        modelVersion: 'be-priority-v1',
+        modelVersion: 'be-onboarding-priority-v2',
       }),
     );
     expect(recommendationResultCacheRepository.save).toHaveBeenCalledWith(
@@ -164,7 +194,7 @@ describe('RecommendationsService', () => {
         cacheKey: response.request_id,
         regionCode: '1130510100',
         featureVersion: '2026.06',
-        modelVersion: 'be-priority-v1',
+        modelVersion: 'be-onboarding-priority-v2',
       }),
     );
   });
@@ -193,51 +223,35 @@ describe('RecommendationsService', () => {
     sessionRepository.exists.mockResolvedValue(true);
     onboardingRepository.findOne.mockResolvedValue(null);
     regionSummaryRepository.find.mockResolvedValue([]);
-    regionRepository.find.mockResolvedValue([
-      {
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
         regionCode: '1111010200',
         regionName: '신교동',
         sigunguName: '종로구',
-        sidoCode: '11',
         centerLat: '37.5788000',
         centerLng: '126.9735000',
-      } as Region,
-      {
+        noiseScore: 84.96,
+        safetyScore: 59.78,
+        convenienceScore: 31.33,
+        trafficScore: 90.01,
+        baseScore: 56.6,
+        featureVersion: '2026.08',
+        rowhouseRent: 686.67,
+      }),
+      createSnapshot({
         regionCode: '1111010400',
         regionName: '효자동',
         sigunguName: '종로구',
-        sidoCode: '11',
         centerLat: '37.5820000',
         centerLng: '126.9719000',
-      } as Region,
-    ]);
-    regionSnapshotRepository.find.mockResolvedValue([
-      {
-        regionCode: '1111010200',
-        featureSnapshot: {
-          region_code: '1111010200',
-          region_name: '신교동',
-          data_version: '2026.08',
-          noise_score: 84.96,
-          safety_score: 59.78,
-          convenience_score: 31.33,
-          traffic_score: 90.01,
-          base_score: 56.6,
-        },
-      } as RegionSnapshot,
-      {
-        regionCode: '1111010400',
-        featureSnapshot: {
-          region_code: '1111010400',
-          region_name: '효자동',
-          data_version: '2026.08',
-          noise_score: 70,
-          safety_score: 80,
-          convenience_score: 60,
-          traffic_score: 50,
-          base_score: 65,
-        },
-      } as RegionSnapshot,
+        noiseScore: 70,
+        safetyScore: 80,
+        convenienceScore: 60,
+        trafficScore: 50,
+        baseScore: 65,
+        featureVersion: '2026.08',
+        rowhouseRent: 500,
+      }),
     ]);
 
     const response = await service.createRecommendation({
@@ -269,6 +283,79 @@ describe('RecommendationsService', () => {
     );
   });
 
+  it('filters candidates by monthly housing budget and max commute minutes', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      depositBudget: 5000,
+      monthlyBudget: 80,
+      residencePeriodMonths: 24,
+      targetStationId: 'station_222',
+      maxCommuteMinutes: 20,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.5000000',
+      lng: '127.0000000',
+    } as Station);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1111010200',
+        regionName: '신교동',
+        sigunguName: '종로구',
+        centerLat: '37.5000000',
+        centerLng: '127.0000000',
+        trafficScore: 90,
+        convenienceScore: 80,
+        safetyScore: 70,
+        noiseScore: 60,
+        baseScore: 75,
+        rowhouseRent: 250,
+      }),
+      createSnapshot({
+        regionCode: '1111010400',
+        regionName: '효자동',
+        sigunguName: '종로구',
+        centerLat: '37.5000000',
+        centerLng: '127.0000000',
+        trafficScore: 95,
+        convenienceScore: 95,
+        safetyScore: 95,
+        noiseScore: 95,
+        baseScore: 95,
+        rowhouseRent: 500,
+      }),
+      createSnapshot({
+        regionCode: '1111010500',
+        regionName: '창성동',
+        sigunguName: '종로구',
+        centerLat: '37.7000000',
+        centerLng: '127.2000000',
+        trafficScore: 100,
+        convenienceScore: 100,
+        safetyScore: 100,
+        noiseScore: 100,
+        baseScore: 100,
+        rowhouseRent: 200,
+      }),
+    ]);
+
+    const response = await service.createRecommendation({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+    });
+
+    expect(response.recommendations).toEqual([
+      expect.objectContaining({
+        region_code: '1111010200',
+        average_monthly_rent: 250,
+        commute_minutes: 12,
+      }),
+    ]);
+  });
+
   it('throws SESSION_NOT_FOUND when session does not exist', async () => {
     sessionRepository.exists.mockResolvedValue(false);
 
@@ -293,3 +380,58 @@ describe('RecommendationsService', () => {
     ).rejects.toThrow(InternalServerErrorException);
   });
 });
+
+function createSnapshot(options: {
+  regionCode: string;
+  regionName: string;
+  sigunguName: string;
+  centerLat: string;
+  centerLng: string;
+  trafficScore: number;
+  convenienceScore: number;
+  safetyScore: number;
+  noiseScore: number;
+  baseScore: number;
+  featureVersion?: string;
+  rowhouseRent?: number | null;
+  officetelRent?: number | null;
+  apartmentRent?: number | null;
+}): RegionSnapshot {
+  return {
+    regionCode: options.regionCode,
+    featureSnapshot: {
+      region_code: options.regionCode,
+      region_name: options.regionName,
+      data_version: options.featureVersion ?? '2026.08',
+      noise_score: options.noiseScore,
+      safety_score: options.safetyScore,
+      convenience_score: options.convenienceScore,
+      traffic_score: options.trafficScore,
+      base_score: options.baseScore,
+    },
+    housingSnapshot: {
+      housing: {
+        rowhouse: {
+          count: options.rowhouseRent === null || options.rowhouseRent === undefined ? 0 : 1,
+          value: options.rowhouseRent ?? null,
+        },
+        officetel: {
+          count: options.officetelRent === null || options.officetelRent === undefined ? 0 : 1,
+          value: options.officetelRent ?? null,
+        },
+        apartment: {
+          count: options.apartmentRent === null || options.apartmentRent === undefined ? 0 : 1,
+          value: options.apartmentRent ?? null,
+        },
+      },
+    },
+    region: {
+      regionCode: options.regionCode,
+      regionName: options.regionName,
+      sigunguName: options.sigunguName,
+      sidoCode: '11',
+      centerLat: options.centerLat,
+      centerLng: options.centerLng,
+    } as Region,
+  } as RegionSnapshot;
+}

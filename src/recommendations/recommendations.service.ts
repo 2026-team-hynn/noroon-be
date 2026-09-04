@@ -1,7 +1,7 @@
 import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
 import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
@@ -39,6 +39,23 @@ interface AiFeatureResponse {
   base_score?: number | null;
 }
 
+interface AiHousingVisualizationResponse {
+  housing?: {
+    officetel?: {
+      count?: number | null;
+      value?: number | null;
+    };
+    rowhouse?: {
+      count?: number | null;
+      value?: number | null;
+    };
+    apartment?: {
+      count?: number | null;
+      value?: number | null;
+    };
+  };
+}
+
 interface RecommendationCandidate {
   regionCode: string;
   regionName: string;
@@ -50,6 +67,8 @@ interface RecommendationCandidate {
   safetyScore: number | null | undefined;
   noiseScore: number | null | undefined;
   baseScore: number | null | undefined;
+  averageMonthlyRent: number | null;
+  monthlyHousingCosts: number[];
   featureVersion: string | null;
 }
 
@@ -62,7 +81,7 @@ interface Persona {
 
 const SEOUL_SIDO_CODE = '11';
 const RECOMMENDATION_LIMIT = 10;
-const SCORING_VERSION = 'be-priority-v1';
+const SCORING_VERSION = 'be-onboarding-priority-v2';
 const PERSONA_MAP: Record<string, Persona> = {
   'noise:safety': {
     persona_type: '바람 소리마저 살피며 숲길을 걷는 사슴',
@@ -193,11 +212,12 @@ export class RecommendationsService {
     ]);
     const targetStation = await this.findTargetStation(onboarding);
     const weights = this.toPriorityWeights(body.priority_categories);
-    const summaryCandidates = this.toSummaryCandidates(summaries);
-    const candidates =
-      summaryCandidates.length > 0
-        ? summaryCandidates
-        : await this.findAiRecommendationCandidates();
+    const summaryMap = new Map(summaries.map((summary) => [summary.regionCode, summary.summary]));
+    const candidates = this.filterCandidatesByOnboarding(
+      await this.findSnapshotRecommendationCandidates(summaryMap),
+      onboarding,
+      targetStation,
+    );
     const recommendations = candidates
       .map((candidate) => this.toRecommendationItem(candidate, weights, targetStation))
       .sort((a, b) => b.matching_score - a.matching_score)
@@ -323,7 +343,7 @@ export class RecommendationsService {
       region_name: candidate.regionName,
       sigungu_name: candidate.sigunguName,
       matching_score: Math.round(matchingScore),
-      average_monthly_rent: null,
+      average_monthly_rent: candidate.averageMonthlyRent,
       commute_minutes: this.calculateCommuteMinutes(candidate.region, targetStation),
       category_scores: categoryScores,
       summary: candidate.summary,
@@ -339,63 +359,37 @@ export class RecommendationsService {
     };
   }
 
-  private toSummaryCandidates(summaries: RegionSummary[]): RecommendationCandidate[] {
-    return summaries
-      .filter((summary) => summary.region?.sidoCode === SEOUL_SIDO_CODE)
-      .map((summary) => ({
-        regionCode: summary.regionCode,
-        regionName: summary.region.regionName,
-        sigunguName: summary.region.sigunguName,
-        region: summary.region,
-        summary: summary.summary,
-        trafficScore: summary.trafficScore,
-        convenienceScore: summary.convenienceScore,
-        safetyScore: summary.safetyScore,
-        noiseScore: summary.noiseScore,
-        baseScore: summary.baseScore,
-        featureVersion: summary.featureVersion,
-      }));
-  }
-
-  private async findAiRecommendationCandidates(): Promise<RecommendationCandidate[]> {
-    const regions = await this.regionRepository.find({
-      where: { sidoCode: SEOUL_SIDO_CODE },
-    });
-
-    return this.findSnapshotRecommendationCandidates(regions);
-  }
-
   private async findSnapshotRecommendationCandidates(
-    regions: Region[],
+    summaryMap: Map<string, string | null>,
   ): Promise<RecommendationCandidate[]> {
     const snapshots = await this.regionSnapshotRepository.find({
-      where: {
-        regionCode: In(regions.map((region) => region.regionCode)),
-      },
+      relations: ['region'],
     });
-    const snapshotMap = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
 
-    const candidates: Array<RecommendationCandidate | null> = regions.map((region) => {
-      const feature = snapshotMap.get(region.regionCode)?.featureSnapshot as
-        | AiFeatureResponse
-        | null
-        | undefined;
+    const candidates: Array<RecommendationCandidate | null> = snapshots.map((snapshot) => {
+      const region = snapshot.region;
+      const feature = snapshot.featureSnapshot as AiFeatureResponse | null | undefined;
+      const housing = snapshot.housingSnapshot as AiHousingVisualizationResponse | null | undefined;
 
-      if (!feature) {
+      if (!region || region.sidoCode !== SEOUL_SIDO_CODE || !feature) {
         return null;
       }
+
+      const monthlyHousingCosts = this.findMonthlyHousingCosts(housing);
 
       return {
         regionCode: region.regionCode,
         regionName: region.regionName,
         sigunguName: region.sigunguName,
         region,
-        summary: null,
+        summary: summaryMap.get(region.regionCode) ?? null,
         trafficScore: feature.traffic_score,
         convenienceScore: feature.convenience_score,
         safetyScore: feature.safety_score,
         noiseScore: feature.noise_score,
         baseScore: feature.base_score,
+        averageMonthlyRent: this.calculateAverage(monthlyHousingCosts),
+        monthlyHousingCosts,
         featureVersion: feature.data_version ?? feature.feature_version ?? null,
       };
     });
@@ -403,6 +397,77 @@ export class RecommendationsService {
     return candidates.filter(
       (candidate): candidate is RecommendationCandidate => candidate !== null,
     );
+  }
+
+  private filterCandidatesByOnboarding(
+    candidates: RecommendationCandidate[],
+    onboarding: Onboarding | null,
+    targetStation: Station | null,
+  ): RecommendationCandidate[] {
+    const monthlyBudget = this.calculateMonthlyHousingBudget(onboarding);
+
+    return candidates.filter((candidate) => {
+      if (
+        monthlyBudget !== null &&
+        !candidate.monthlyHousingCosts.some(
+          (monthlyHousingCost) => monthlyHousingCost <= monthlyBudget,
+        )
+      ) {
+        return false;
+      }
+
+      if (onboarding?.maxCommuteMinutes !== null && onboarding?.maxCommuteMinutes !== undefined) {
+        const commuteMinutes = this.calculateCommuteMinutes(candidate.region, targetStation);
+
+        if (commuteMinutes === null || commuteMinutes > onboarding.maxCommuteMinutes) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }
+
+  private calculateMonthlyHousingBudget(onboarding: Onboarding | null): number | null {
+    if (!onboarding) {
+      return null;
+    }
+
+    const residencePeriodMonths = onboarding.residencePeriodMonths;
+    const monthlyBudget = onboarding.monthlyBudget ?? 0;
+    const depositBudget = onboarding.depositBudget ?? 0;
+
+    if (residencePeriodMonths && residencePeriodMonths > 0) {
+      const monthlyHousingBudget =
+        (depositBudget + monthlyBudget * residencePeriodMonths) / residencePeriodMonths;
+
+      return Math.round(monthlyHousingBudget * 10) / 10;
+    }
+
+    return onboarding.monthlyBudget ?? null;
+  }
+
+  private findMonthlyHousingCosts(
+    housing: AiHousingVisualizationResponse | null | undefined,
+  ): number[] {
+    return [
+      housing?.housing?.rowhouse,
+      housing?.housing?.officetel,
+      housing?.housing?.apartment,
+    ]
+      .filter((item) => (item?.count ?? 0) > 0)
+      .map((item) => this.toNullableNumber(item?.value ?? null))
+      .filter((value): value is number => value !== null);
+  }
+
+  private calculateAverage(values: number[]): number | null {
+    if (values.length === 0) {
+      return null;
+    }
+
+    const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+
+    return Math.round(average * 10) / 10;
   }
 
   private buildPersona(priorityCategories: RecommendationPriorityCategory[]): Persona {
