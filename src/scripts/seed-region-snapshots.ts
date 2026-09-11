@@ -45,8 +45,17 @@ interface SnapshotPayload {
   analysis: RegionSnapshotJson | null;
 }
 
+interface AiCategorySummary extends RegionSnapshotJson {
+  category_key?: string;
+  available?: boolean;
+  summary?: string | null;
+  mentioned_metrics?: string[];
+  data_warning?: boolean;
+}
+
 const SEOUL_SIDO_CODE = '11';
 const ANALYSIS_SCORE_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
+const AI_SUMMARY_CATEGORIES = ['convenience', 'safety', 'noise', 'population', 'traffic'] as const;
 const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
 const SNAPSHOT_REQUEST_TIMEOUT_MS = Number(process.env.REGION_SNAPSHOT_TIMEOUT_MS ?? 30000);
 const SHOULD_REFRESH_AI_SUMMARY = process.env.REGION_SNAPSHOT_REFRESH_AI_SUMMARY !== 'false';
@@ -378,12 +387,12 @@ async function fetchSingleRegionSummary(
   aiServerBaseUrl: string,
   regionCode: string,
 ): Promise<RegionSnapshotJson | null> {
-  const body = { region_codes: [regionCode] };
+  const body = {
+    region_code: regionCode,
+    categories: AI_SUMMARY_CATEGORIES,
+  };
 
-  return (
-    (await fetchPostJson(`${aiServerBaseUrl}/comparison`, body)) ??
-    (await fetchPostJson(`${aiServerBaseUrl}/regions/ai-summary`, body))
-  );
+  return fetchPostJson(`${aiServerBaseUrl}/regions/ai-summary/categories`, body);
 }
 
 function buildAnalysisSnapshot(
@@ -395,18 +404,28 @@ function buildAnalysisSnapshot(
   aiSummary: RegionSnapshotJson | null,
   existingAnalysis: RegionSnapshotJson | null,
 ): RegionSnapshotJson {
-  const summaryDescription =
-    getAiSummaryDescription(aiSummary) ?? getExistingSummaryDescription(existingAnalysis);
+  const summaryDescriptions = buildSummaryDescriptionMap(aiSummary, existingAnalysis);
 
   return {
     ...Object.fromEntries(
       ANALYSIS_SCORE_CATEGORIES.map((category) => [
         category,
-        buildScoreAnalysis(category, feature, comparison, percentile, summaryDescription),
+        buildScoreAnalysis(
+          category,
+          feature,
+          comparison,
+          percentile,
+          summaryDescriptions[category],
+        ),
       ]),
     ),
-    housing: buildHousingAnalysis(feature, housing, summaryDescription),
-    demographics: buildDemographicsAnalysis(feature, percentile, population, summaryDescription),
+    housing: buildHousingAnalysis(feature, housing, summaryDescriptions.housing),
+    demographics: buildDemographicsAnalysis(
+      feature,
+      percentile,
+      population,
+      summaryDescriptions.demographics,
+    ),
   };
 }
 
@@ -618,19 +637,54 @@ function buildDemographicsAnalysis(
   };
 }
 
-function getAiSummaryDescription(aiSummary: RegionSnapshotJson | null): string | null {
-  const summary = aiSummary;
+function buildSummaryDescriptionMap(
+  aiSummary: RegionSnapshotJson | null,
+  existingAnalysis: RegionSnapshotJson | null,
+): Record<string, string | null> {
+  return {
+    traffic:
+      getAiCategorySummaryDescription(aiSummary, 'traffic') ??
+      getExistingSummaryDescription(existingAnalysis, 'traffic'),
+    convenience:
+      getAiCategorySummaryDescription(aiSummary, 'convenience') ??
+      getExistingSummaryDescription(existingAnalysis, 'convenience'),
+    safety:
+      getAiCategorySummaryDescription(aiSummary, 'safety') ??
+      getExistingSummaryDescription(existingAnalysis, 'safety'),
+    noise:
+      getAiCategorySummaryDescription(aiSummary, 'noise') ??
+      getExistingSummaryDescription(existingAnalysis, 'noise'),
+    housing: getExistingSummaryDescription(existingAnalysis, 'housing'),
+    demographics:
+      getAiCategorySummaryDescription(aiSummary, 'population') ??
+      getExistingSummaryDescription(existingAnalysis, 'demographics'),
+  };
+}
+
+function getAiCategorySummaryDescription(
+  aiSummary: RegionSnapshotJson | null,
+  category: string,
+): string | null {
+  const summaries = Array.isArray(aiSummary?.summaries) ? aiSummary.summaries : [];
+  const summary = summaries.find(
+    (item): item is AiCategorySummary =>
+      typeof item === 'object' &&
+      item !== null &&
+      (item as { category_key?: unknown }).category_key === category,
+  );
+
+  if (summary?.available === false) {
+    return toNullableString(summary.summary);
+  }
 
   return toNullableString(summary?.summary);
 }
 
-function getExistingSummaryDescription(existingAnalysis: RegionSnapshotJson | null): string | null {
-  return (
-    toNullableString(getNestedValue(existingAnalysis, ['noise', 'summary', 'description'])) ??
-    toNullableString(getNestedValue(existingAnalysis, ['traffic', 'summary', 'description'])) ??
-    toNullableString(getNestedValue(existingAnalysis, ['housing', 'summary', 'description'])) ??
-    toNullableString(getNestedValue(existingAnalysis, ['demographics', 'summary', 'description']))
-  );
+function getExistingSummaryDescription(
+  existingAnalysis: RegionSnapshotJson | null,
+  category: string,
+): string | null {
+  return toNullableString(getNestedValue(existingAnalysis, [category, 'summary', 'description']));
 }
 
 function findPercentileCategory(
