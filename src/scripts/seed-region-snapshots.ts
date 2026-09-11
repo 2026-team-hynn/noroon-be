@@ -62,6 +62,7 @@ const SHOULD_REFRESH_AI_SUMMARY = process.env.REGION_SNAPSHOT_REFRESH_AI_SUMMARY
 const SHOULD_REFRESH_FEATURE_ONLY = process.env.REGION_SNAPSHOT_FEATURE_ONLY === 'true';
 const SHOULD_REFRESH_HOUSING_ONLY = process.env.REGION_SNAPSHOT_HOUSING_ONLY === 'true';
 const SHOULD_REFRESH_DETAIL_ONLY = process.env.REGION_SNAPSHOT_DETAIL_ONLY === 'true';
+const SHOULD_REFRESH_AI_SUMMARY_ONLY = process.env.REGION_SNAPSHOT_AI_SUMMARY_ONLY === 'true';
 const SHOULD_REFRESH_RECOMMENDATION_ONLY =
   process.env.REGION_SNAPSHOT_RECOMMENDATION_ONLY === 'true';
 
@@ -206,6 +207,44 @@ async function fetchRegionSnapshot(
   regionCode: string,
   existingSnapshot: RegionSnapshot | null,
 ): Promise<SnapshotPayload> {
+  if (SHOULD_REFRESH_AI_SUMMARY_ONLY) {
+    const feature =
+      existingSnapshot?.featureSnapshot ??
+      (await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`));
+
+    if (!feature) {
+      return {
+        feature: null,
+        comparison: null,
+        percentile: null,
+        housing: null,
+        population: null,
+        recommendation: null,
+        analysis: null,
+      };
+    }
+
+    const aiSummary = await fetchSingleRegionSummary(aiServerBaseUrl, regionCode);
+
+    return {
+      feature,
+      comparison: existingSnapshot?.comparisonSnapshot ?? null,
+      percentile: existingSnapshot?.percentileSnapshot ?? null,
+      housing: existingSnapshot?.housingSnapshot ?? null,
+      population: existingSnapshot?.populationSnapshot ?? null,
+      recommendation: existingSnapshot?.recommendationSnapshot ?? null,
+      analysis: buildAnalysisSnapshot(
+        feature,
+        existingSnapshot?.comparisonSnapshot ?? null,
+        existingSnapshot?.percentileSnapshot ?? null,
+        existingSnapshot?.housingSnapshot ?? null,
+        existingSnapshot?.populationSnapshot ?? null,
+        aiSummary,
+        existingSnapshot?.analysisSnapshot ?? null,
+      ),
+    };
+  }
+
   if (SHOULD_REFRESH_HOUSING_ONLY) {
     const feature =
       existingSnapshot?.featureSnapshot ??
