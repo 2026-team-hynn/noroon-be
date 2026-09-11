@@ -1,0 +1,89 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiInternalServerErrorResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { errorResponseSchema } from '../common/swagger/error-response.schema';
+import { CreateRecommendationDto } from './dto/create-recommendation.dto';
+import {
+  CreateRecommendationResponseDto,
+  RecommendationResultResponseDto,
+} from './dto/recommendation-response.dto';
+import { RecommendationRequestIdParamDto } from './dto/recommendation-query.dto';
+import { RecommendationsService } from './recommendations.service';
+
+@ApiTags('recommendations')
+@Controller('recommendations')
+export class RecommendationsController {
+  constructor(private readonly recommendationsService: RecommendationsService) {}
+
+  @Post()
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      exceptionFactory: () =>
+        new BadRequestException({
+          error: {
+            code: 'INVALID_PRIORITY',
+            message: '우선순위 값이 올바르지 않습니다.',
+          },
+        }),
+    }),
+  )
+  @ApiOperation({ summary: '맞춤 지역 추천 생성' })
+  @ApiOkResponse({
+    description: '추천 생성 성공',
+    type: CreateRecommendationResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '우선순위 값 검증 실패',
+    schema: errorResponseSchema('INVALID_PRIORITY', '우선순위 값이 올바르지 않습니다.'),
+  })
+  @ApiNotFoundResponse({
+    description: '세션 정보 없음',
+    schema: errorResponseSchema('SESSION_NOT_FOUND', '온보딩 정보를 찾을 수 없습니다.'),
+  })
+  @ApiInternalServerErrorResponse({
+    description: '추천 생성 실패',
+    schema: errorResponseSchema('RECOMMENDATION_FAILED', '추천 생성에 실패했습니다.'),
+  })
+  createRecommendation(
+    @Body() body: CreateRecommendationDto,
+  ): Promise<CreateRecommendationResponseDto> {
+    return this.recommendationsService.createRecommendation(body);
+  }
+
+  @Get(':request_id')
+  @ApiOperation({ summary: '추천 결과 조회' })
+  @ApiOkResponse({
+    description: '추천 결과 조회 성공',
+    type: RecommendationResultResponseDto,
+  })
+  @ApiNotFoundResponse({
+    description: '추천 결과 없음',
+    schema: errorResponseSchema('RECOMMENDATION_NOT_FOUND', '추천 결과를 찾을 수 없습니다.'),
+  })
+  findRecommendationResult(
+    @Param() param: RecommendationRequestIdParamDto,
+  ): Promise<RecommendationResultResponseDto> {
+    return this.recommendationsService.findRecommendationResult(param.request_id);
+  }
+}

@@ -1,0 +1,27 @@
+services:
+  be:
+    image: ${IMAGE_URI:?Set IMAGE_URI to the BE ECR image URI}
+    container_name: noroon-be
+    restart: unless-stopped
+    pull_policy: always
+    env_file:
+      - .env.production
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

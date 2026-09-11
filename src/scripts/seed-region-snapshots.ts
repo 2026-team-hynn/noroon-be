@@ -1,0 +1,779 @@
+import 'reflect-metadata';
+import * as dotenv from 'dotenv';
+import { DataSource, Repository } from 'typeorm';
+import { RegionMapping } from '../region/entities/region-mapping.entity';
+import { RegionSnapshot, RegionSnapshotJson } from '../region/entities/region-snapshot.entity';
+import { RegionSummary } from '../region/entities/region-summary.entity';
+import { Region } from '../region/entities/region.entity';
+
+interface AiFeatureSnapshot extends RegionSnapshotJson {
+  region_code: string;
+  region_name: string;
+  data_version?: string;
+  feature_version?: string;
+  model_version?: string;
+  noise_score?: number | null;
+  safety_score?: number | null;
+  convenience_score?: number | null;
+  traffic_score?: number | null;
+  base_score?: number | null;
+}
+
+interface PercentileCategorySnapshot extends RegionSnapshotJson {
+  category_key: string;
+  category_score?: number | null;
+  top_percent?: number | null;
+}
+
+interface PercentileMetricSnapshot extends RegionSnapshotJson {
+  category_key: string;
+  metric_key?: string;
+  display_name?: string;
+  unit?: string | null;
+  display_value?: number | null;
+  direction?: string | null;
+  top_percent?: number | null;
+}
+
+interface SnapshotPayload {
+  feature: RegionSnapshotJson | null;
+  comparison: RegionSnapshotJson | null;
+  percentile: RegionSnapshotJson | null;
+  housing: RegionSnapshotJson | null;
+  population: RegionSnapshotJson | null;
+  recommendation: RegionSnapshotJson | null;
+  analysis: RegionSnapshotJson | null;
+}
+
+const SEOUL_SIDO_CODE = '11';
+const ANALYSIS_SCORE_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
+const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
+const SNAPSHOT_REQUEST_TIMEOUT_MS = Number(process.env.REGION_SNAPSHOT_TIMEOUT_MS ?? 30000);
+const SHOULD_REFRESH_AI_SUMMARY = process.env.REGION_SNAPSHOT_REFRESH_AI_SUMMARY !== 'false';
+const SHOULD_REFRESH_FEATURE_ONLY = process.env.REGION_SNAPSHOT_FEATURE_ONLY === 'true';
+const SHOULD_REFRESH_HOUSING_ONLY = process.env.REGION_SNAPSHOT_HOUSING_ONLY === 'true';
+const SHOULD_REFRESH_DETAIL_ONLY = process.env.REGION_SNAPSHOT_DETAIL_ONLY === 'true';
+const SHOULD_REFRESH_RECOMMENDATION_ONLY =
+  process.env.REGION_SNAPSHOT_RECOMMENDATION_ONLY === 'true';
+
+dotenv.config();
+
+const AppDataSource = new DataSource({
+  type: 'mysql',
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT),
+  username: process.env.DB_USERNAME,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_DATABASE,
+  entities: [Region, RegionMapping, RegionSummary, RegionSnapshot],
+  synchronize: false,
+});
+
+async function main(): Promise<void> {
+  const aiServerBaseUrl = getAiServerApiBaseUrl();
+
+  if (!aiServerBaseUrl) {
+    throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
+  }
+
+  await AppDataSource.initialize();
+
+  try {
+    const regionRepository = AppDataSource.getRepository(Region);
+    const summaryRepository = AppDataSource.getRepository(RegionSummary);
+    const snapshotRepository = AppDataSource.getRepository(RegionSnapshot);
+    const targetRegionCode = process.env.REGION_SNAPSHOT_REGION_CODE;
+    const limit = Number(process.env.REGION_SNAPSHOT_LIMIT ?? 0);
+    const regions = await regionRepository.find({
+      where: { sidoCode: SEOUL_SIDO_CODE },
+      order: { regionCode: 'ASC' },
+    });
+    const targetRegions = regions
+      .filter((region) => !targetRegionCode || region.regionCode === targetRegionCode)
+      .slice(0, limit > 0 ? limit : regions.length);
+    let savedCount = 0;
+    let failedCount = 0;
+
+    for (let index = 0; index < targetRegions.length; index += SNAPSHOT_FETCH_CONCURRENCY) {
+      const regionChunk = targetRegions.slice(index, index + SNAPSHOT_FETCH_CONCURRENCY);
+      const results = await Promise.all(
+        regionChunk.map((region) =>
+          saveRegionSnapshot(aiServerBaseUrl, region, snapshotRepository, summaryRepository),
+        ),
+      );
+
+      savedCount += results.filter(Boolean).length;
+      failedCount += results.filter((result) => !result).length;
+      console.log(
+        `region snapshot progress: ${Math.min(index + regionChunk.length, targetRegions.length)}/${targetRegions.length}`,
+      );
+    }
+
+    console.log('===== region snapshots =====');
+    console.log(`saved_count=${savedCount}`);
+    console.log(`failed_count=${failedCount}`);
+    console.log('============================');
+  } finally {
+    await AppDataSource.destroy();
+  }
+}
+
+async function saveRegionSnapshot(
+  aiServerBaseUrl: string,
+  region: Region,
+  snapshotRepository: Repository<RegionSnapshot>,
+  summaryRepository: Repository<RegionSummary>,
+): Promise<boolean> {
+  const existingSnapshot = await snapshotRepository.findOne({
+    where: { regionCode: region.regionCode },
+    select: [
+      'featureSnapshot',
+      'comparisonSnapshot',
+      'percentileSnapshot',
+      'housingSnapshot',
+      'populationSnapshot',
+      'recommendationSnapshot',
+      'analysisSnapshot',
+    ],
+  });
+  const payload = await fetchRegionSnapshot(
+    aiServerBaseUrl,
+    region.regionCode,
+    existingSnapshot,
+  );
+
+  if (!payload.feature) {
+    return false;
+  }
+
+  if (SHOULD_REFRESH_HOUSING_ONLY && !payload.housing) {
+    return false;
+  }
+
+  if (SHOULD_REFRESH_DETAIL_ONLY && !payload.comparison) {
+    return false;
+  }
+
+  if (SHOULD_REFRESH_RECOMMENDATION_ONLY && !payload.recommendation) {
+    return false;
+  }
+
+  const feature = payload.feature as AiFeatureSnapshot;
+  const featureVersion = feature.data_version ?? feature.feature_version ?? null;
+  const modelVersion = feature.model_version ?? null;
+
+  await snapshotRepository.save({
+    regionCode: region.regionCode,
+    featureVersion,
+    modelVersion,
+    featureSnapshot: payload.feature,
+    comparisonSnapshot: payload.comparison,
+    percentileSnapshot: payload.percentile,
+    housingSnapshot: payload.housing,
+    populationSnapshot: payload.population,
+    recommendationSnapshot: payload.recommendation,
+    analysisSnapshot: payload.analysis,
+  });
+  await summaryRepository.upsert(
+    {
+      regionCode: region.regionCode,
+      summary: null,
+      noiseScore: toScore(feature.noise_score),
+      safetyScore: toScore(feature.safety_score),
+      convenienceScore: toScore(feature.convenience_score),
+      trafficScore: toScore(feature.traffic_score),
+      baseScore: toScore(feature.base_score),
+      featureVersion: featureVersion ?? 'v1',
+      modelVersion,
+    },
+    ['regionCode'],
+  );
+
+  return true;
+}
+
+async function fetchRegionSnapshot(
+  aiServerBaseUrl: string,
+  regionCode: string,
+  existingSnapshot: RegionSnapshot | null,
+): Promise<SnapshotPayload> {
+  if (SHOULD_REFRESH_HOUSING_ONLY) {
+    const feature =
+      existingSnapshot?.featureSnapshot ??
+      (await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`));
+
+    if (!feature) {
+      return {
+        feature: null,
+        comparison: null,
+        percentile: null,
+        housing: null,
+        population: null,
+        recommendation: null,
+        analysis: null,
+      };
+    }
+
+    const housing = await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/housing/visualization`);
+
+    return {
+      feature,
+      comparison: existingSnapshot?.comparisonSnapshot ?? null,
+      percentile: existingSnapshot?.percentileSnapshot ?? null,
+      housing,
+      population: existingSnapshot?.populationSnapshot ?? null,
+      recommendation: existingSnapshot?.recommendationSnapshot ?? null,
+      analysis: buildAnalysisSnapshot(
+        feature,
+        existingSnapshot?.comparisonSnapshot ?? null,
+        existingSnapshot?.percentileSnapshot ?? null,
+        housing,
+        existingSnapshot?.populationSnapshot ?? null,
+        null,
+        existingSnapshot?.analysisSnapshot ?? null,
+      ),
+    };
+  }
+
+  if (SHOULD_REFRESH_DETAIL_ONLY) {
+    const feature =
+      existingSnapshot?.featureSnapshot ??
+      (await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`));
+
+    if (!feature) {
+      return {
+        feature: null,
+        comparison: null,
+        percentile: null,
+        housing: null,
+        population: null,
+        recommendation: null,
+        analysis: null,
+      };
+    }
+
+    const comparison = await fetchRegionDetail(aiServerBaseUrl, regionCode);
+
+    return {
+      feature,
+      comparison,
+      percentile: existingSnapshot?.percentileSnapshot ?? null,
+      housing: existingSnapshot?.housingSnapshot ?? null,
+      population: existingSnapshot?.populationSnapshot ?? null,
+      recommendation: existingSnapshot?.recommendationSnapshot ?? null,
+      analysis: buildAnalysisSnapshot(
+        feature,
+        comparison,
+        existingSnapshot?.percentileSnapshot ?? null,
+        existingSnapshot?.housingSnapshot ?? null,
+        existingSnapshot?.populationSnapshot ?? null,
+        null,
+        existingSnapshot?.analysisSnapshot ?? null,
+      ),
+    };
+  }
+
+  if (SHOULD_REFRESH_RECOMMENDATION_ONLY) {
+    const feature =
+      existingSnapshot?.featureSnapshot ??
+      (await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`));
+
+    if (!feature) {
+      return {
+        feature: null,
+        comparison: null,
+        percentile: null,
+        housing: null,
+        population: null,
+        recommendation: null,
+        analysis: null,
+      };
+    }
+
+    const recommendation = await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/recommendations`);
+
+    return {
+      feature,
+      comparison: existingSnapshot?.comparisonSnapshot ?? null,
+      percentile: existingSnapshot?.percentileSnapshot ?? null,
+      housing: existingSnapshot?.housingSnapshot ?? null,
+      population: existingSnapshot?.populationSnapshot ?? null,
+      recommendation,
+      analysis: buildAnalysisSnapshot(
+        feature,
+        existingSnapshot?.comparisonSnapshot ?? null,
+        existingSnapshot?.percentileSnapshot ?? null,
+        existingSnapshot?.housingSnapshot ?? null,
+        existingSnapshot?.populationSnapshot ?? null,
+        null,
+        existingSnapshot?.analysisSnapshot ?? null,
+      ),
+    };
+  }
+
+  const feature = await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`);
+
+  if (!feature) {
+    return {
+      feature: null,
+      comparison: null,
+      percentile: null,
+      housing: null,
+      population: null,
+      recommendation: null,
+      analysis: null,
+    };
+  }
+
+  if (SHOULD_REFRESH_FEATURE_ONLY) {
+    return {
+      feature,
+      comparison: existingSnapshot?.comparisonSnapshot ?? null,
+      percentile: existingSnapshot?.percentileSnapshot ?? null,
+      housing: existingSnapshot?.housingSnapshot ?? null,
+      population: existingSnapshot?.populationSnapshot ?? null,
+      recommendation: existingSnapshot?.recommendationSnapshot ?? null,
+      analysis: buildAnalysisSnapshot(
+        feature,
+        existingSnapshot?.comparisonSnapshot ?? null,
+        existingSnapshot?.percentileSnapshot ?? null,
+        existingSnapshot?.housingSnapshot ?? null,
+        existingSnapshot?.populationSnapshot ?? null,
+        null,
+        existingSnapshot?.analysisSnapshot ?? null,
+      ),
+    };
+  }
+
+  const [comparison, percentile, housing, population, recommendation, aiSummary] =
+    await Promise.all([
+      fetchRegionDetail(aiServerBaseUrl, regionCode),
+      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/percentiles`),
+      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/housing/visualization`),
+      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/population/visualization`),
+      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/recommendations`),
+      SHOULD_REFRESH_AI_SUMMARY ? fetchSingleRegionSummary(aiServerBaseUrl, regionCode) : null,
+    ]);
+
+  return {
+    feature,
+    comparison,
+    percentile,
+    housing,
+    population,
+    recommendation,
+    analysis: buildAnalysisSnapshot(
+      feature,
+      comparison,
+      percentile,
+      housing,
+      population,
+      aiSummary,
+      existingSnapshot?.analysisSnapshot ?? null,
+    ),
+  };
+}
+
+async function fetchSingleRegionSummary(
+  aiServerBaseUrl: string,
+  regionCode: string,
+): Promise<RegionSnapshotJson | null> {
+  const body = { region_codes: [regionCode] };
+
+  return (
+    (await fetchPostJson(`${aiServerBaseUrl}/comparison`, body)) ??
+    (await fetchPostJson(`${aiServerBaseUrl}/regions/ai-summary`, body))
+  );
+}
+
+function buildAnalysisSnapshot(
+  feature: RegionSnapshotJson,
+  comparison: RegionSnapshotJson | null,
+  percentile: RegionSnapshotJson | null,
+  housing: RegionSnapshotJson | null,
+  population: RegionSnapshotJson | null,
+  aiSummary: RegionSnapshotJson | null,
+  existingAnalysis: RegionSnapshotJson | null,
+): RegionSnapshotJson {
+  const summaryDescription =
+    getAiSummaryDescription(aiSummary) ?? getExistingSummaryDescription(existingAnalysis);
+
+  return {
+    ...Object.fromEntries(
+      ANALYSIS_SCORE_CATEGORIES.map((category) => [
+        category,
+        buildScoreAnalysis(category, feature, comparison, percentile, summaryDescription),
+      ]),
+    ),
+    housing: buildHousingAnalysis(feature, housing, summaryDescription),
+    demographics: buildDemographicsAnalysis(feature, percentile, population, summaryDescription),
+  };
+}
+
+function buildScoreAnalysis(
+  category: string,
+  feature: RegionSnapshotJson,
+  comparison: RegionSnapshotJson | null,
+  percentile: RegionSnapshotJson | null,
+  summaryDescription: string | null,
+): RegionSnapshotJson {
+  const scoreKey = `${category}_score`;
+  const categoryPercentile = findPercentileCategory(percentile, category);
+
+  return {
+    region_code: feature.region_code,
+    region_name: feature.region_name,
+    sigungu_code: comparison?.sigungu_code ?? null,
+    sigungu_name: comparison?.sigungu_name ?? null,
+    sido_code: SEOUL_SIDO_CODE,
+    sido_name: '서울특별시',
+    category,
+    data_version:
+      categoryPercentile?.feature_version ??
+      comparison?.feature_version ??
+      feature.data_version ??
+      null,
+    score: getComparisonScore(comparison, category, 'region') ?? toNullableNumber(feature[scoreKey]),
+    percentile:
+      categoryPercentile?.top_percent === null || categoryPercentile?.top_percent === undefined
+        ? null
+        : {
+            direction: 'top',
+            percent: categoryPercentile.top_percent,
+          },
+    comparison: {
+      region_average: getComparisonScore(comparison, category, 'region'),
+      sigungu_average: getComparisonScore(comparison, category, 'sigungu'),
+      sido_average: getComparisonScore(comparison, category, 'seoul'),
+    },
+    metrics: findPercentileMetrics(percentile, category).map((metric) => ({
+      name: metric.display_name,
+      unit: metric.unit ?? null,
+      value: metric.display_value ?? null,
+      percentile:
+        metric.top_percent === null || metric.top_percent === undefined
+          ? null
+          : {
+              direction: 'top',
+              percent: metric.top_percent,
+            },
+      tooltip_key: metric.metric_key,
+      description: metric.direction ?? null,
+    })),
+    summary: {
+      description: summaryDescription,
+    },
+    rent_by_housing_type: [],
+    demographics: null,
+  };
+}
+
+async function fetchRegionDetail(
+  aiServerBaseUrl: string,
+  regionCode: string,
+): Promise<RegionSnapshotJson | null> {
+  return fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/detail`);
+}
+
+function getComparisonScore(
+  comparison: RegionSnapshotJson | null,
+  category: string,
+  scope: 'region' | 'sigungu' | 'seoul',
+): number | null {
+  const detailScorePathMap = {
+    region: 'region_score',
+    sigungu: 'sigungu_average_score',
+    seoul: 'seoul_average_score',
+  } as const;
+
+  return getNestedNumber(comparison, ['scores', category, detailScorePathMap[scope]]);
+}
+
+function buildHousingAnalysis(
+  feature: RegionSnapshotJson,
+  housing: RegionSnapshotJson | null,
+  summaryDescription: string | null,
+): RegionSnapshotJson {
+  const dataPeriodStart = toNullableString(housing?.data_period_start);
+  const dataPeriodEnd = toNullableString(housing?.data_period_end);
+  const rentByHousingType = [
+    {
+      housing_type: 'villa',
+      average_monthly_rent: getNestedNumber(housing, ['housing', 'rowhouse', 'value']),
+      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'rowhouse']),
+    },
+    {
+      housing_type: 'officetel',
+      average_monthly_rent: getNestedNumber(housing, ['housing', 'officetel', 'value']),
+      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'officetel']),
+    },
+    {
+      housing_type: 'apartment',
+      average_monthly_rent: getNestedNumber(housing, ['housing', 'apartment', 'value']),
+      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'apartment']),
+    },
+  ];
+
+  return {
+    region_code: feature.region_code,
+    region_name: feature.region_name,
+    sido_code: SEOUL_SIDO_CODE,
+    sido_name: '서울특별시',
+    category: 'housing',
+    data_version: dataPeriodStart && dataPeriodEnd ? `${dataPeriodStart}~${dataPeriodEnd}` : null,
+    score: null,
+    percentile: null,
+    comparison: {
+      region_average: calculateAverageRent(rentByHousingType, 'average_monthly_rent'),
+      sigungu_average: null,
+      sido_average: calculateAverageRent(rentByHousingType, 'seoul_average_monthly_rent'),
+    },
+    metrics: [
+      {
+        name: '연립다세대 평균 월세',
+        unit: '만원',
+        value: getNestedNumber(housing, ['housing', 'rowhouse', 'value']),
+      },
+      {
+        name: '오피스텔 평균 월세',
+        unit: '만원',
+        value: getNestedNumber(housing, ['housing', 'officetel', 'value']),
+      },
+      {
+        name: '아파트 평균 월세',
+        unit: '만원',
+        value: getNestedNumber(housing, ['housing', 'apartment', 'value']),
+      },
+    ],
+    summary: {
+      description: summaryDescription,
+    },
+    rent_by_housing_type: rentByHousingType,
+    demographics: null,
+  };
+}
+
+function buildDemographicsAnalysis(
+  feature: RegionSnapshotJson,
+  percentile: RegionSnapshotJson | null,
+  population: RegionSnapshotJson | null,
+  summaryDescription: string | null,
+): RegionSnapshotJson {
+  return {
+    region_code: population?.region_code ?? feature.region_code,
+    region_name: population?.region_name ?? feature.region_name,
+    sido_code: SEOUL_SIDO_CODE,
+    sido_name: '서울특별시',
+    category: 'demographics',
+    data_version: population?.data_version ?? percentile?.calculation_version ?? null,
+    score: null,
+    percentile: null,
+    comparison: {
+      region_average: null,
+      sigungu_average: null,
+      sido_average: null,
+    },
+    metrics: [
+      {
+        name: '내국인 비율',
+        unit: '%',
+        value: toNullableNumber(population?.domestic_ratio),
+        tooltip_key: 'domestic_ratio',
+      },
+      {
+        name: '외국인 비율',
+        unit: '%',
+        value: toNullableNumber(population?.foreign_ratio),
+        tooltip_key: 'foreign_ratio',
+      },
+      ...findPercentileMetrics(percentile, 'population').map((metric) => ({
+        name: metric.display_name ?? metric.metric_key ?? null,
+        unit: metric.unit ?? null,
+        value: metric.display_value ?? null,
+        percentile:
+          metric.top_percent === null || metric.top_percent === undefined
+            ? null
+            : {
+                direction: 'top',
+                percent: metric.top_percent,
+              },
+        tooltip_key: metric.metric_key,
+        description: metric.direction ?? null,
+      })),
+    ],
+    summary: {
+      description: summaryDescription,
+    },
+    rent_by_housing_type: [],
+    demographics: {
+      age_groups: [],
+      total: toNullableNumber(population?.total),
+      domestic: toNullableNumber(population?.domestic),
+      foreign: toNullableNumber(population?.foreign),
+      domestic_ratio: toNullableNumber(population?.domestic_ratio),
+      foreign_ratio: toNullableNumber(population?.foreign_ratio),
+      foreign_resident_ratio: toNullableNumber(population?.foreign_ratio),
+      single_household_ratio: null,
+    },
+  };
+}
+
+function getAiSummaryDescription(aiSummary: RegionSnapshotJson | null): string | null {
+  const summary = aiSummary;
+
+  return toNullableString(summary?.summary);
+}
+
+function getExistingSummaryDescription(existingAnalysis: RegionSnapshotJson | null): string | null {
+  return (
+    toNullableString(getNestedValue(existingAnalysis, ['noise', 'summary', 'description'])) ??
+    toNullableString(getNestedValue(existingAnalysis, ['traffic', 'summary', 'description'])) ??
+    toNullableString(getNestedValue(existingAnalysis, ['housing', 'summary', 'description'])) ??
+    toNullableString(getNestedValue(existingAnalysis, ['demographics', 'summary', 'description']))
+  );
+}
+
+function findPercentileCategory(
+  percentile: RegionSnapshotJson | null,
+  category: string,
+): PercentileCategorySnapshot | null {
+  const categories: unknown[] = Array.isArray(percentile?.categories) ? percentile.categories : [];
+
+  return (
+    categories.find(
+      (item): item is PercentileCategorySnapshot =>
+        typeof item === 'object' &&
+        item !== null &&
+        (item as { category_key?: unknown }).category_key === category,
+    ) ?? null
+  );
+}
+
+function findPercentileMetrics(
+  percentile: RegionSnapshotJson | null,
+  category: string,
+): PercentileMetricSnapshot[] {
+  const metrics: unknown[] = Array.isArray(percentile?.metrics) ? percentile.metrics : [];
+
+  return metrics.filter(
+    (item): item is PercentileMetricSnapshot =>
+      typeof item === 'object' &&
+      item !== null &&
+      (item as { category_key?: unknown }).category_key === category,
+  );
+}
+
+function getNestedNumber(value: RegionSnapshotJson | null, path: string[]): number | null {
+  return toNullableNumber(getNestedValue(value, path));
+}
+
+function getNestedValue(value: RegionSnapshotJson | null, path: string[]): unknown {
+  return path.reduce<unknown>((current, key) => {
+    if (!current || typeof current !== 'object') {
+      return null;
+    }
+
+    return (current as Record<string, unknown>)[key];
+  }, value);
+}
+
+function calculateAverageRent(rentByHousingType: RegionSnapshotJson[], key: string): number | null {
+  const rents = rentByHousingType
+    .map((rent) => toNullableNumber(rent[key]))
+    .filter((rent): rent is number => rent !== null);
+
+  if (rents.length === 0) {
+    return null;
+  }
+
+  const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
+
+  return Math.round(averageRent * 10) / 10;
+}
+
+async function fetchJson(url: string): Promise<RegionSnapshotJson | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SNAPSHOT_REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as RegionSnapshotJson;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchPostJson(
+  url: string,
+  body: RegionSnapshotJson,
+): Promise<RegionSnapshotJson | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SNAPSHOT_REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as RegionSnapshotJson;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function toScore(value: number | null | undefined): number {
+  return value ?? 0;
+}
+
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const numberValue = Number(value);
+
+  return Number.isNaN(numberValue) ? null : numberValue;
+}
+
+function toNullableString(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0) {
+    return null;
+  }
+
+  return value;
+}
+
+function getAiServerApiBaseUrl(): string | null {
+  const aiServerBaseUrl = process.env.AI_SERVER_BASE_URL?.replace(/\/$/g, '');
+
+  if (!aiServerBaseUrl) {
+    return null;
+  }
+
+  return /\/api\/v\d+$/i.test(aiServerBaseUrl) ? aiServerBaseUrl : `${aiServerBaseUrl}/api/v1`;
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -7,8 +7,8 @@ services:
     container_name: noroon-be-mysql
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: Ahr123123!
-      MYSQL_DATABASE: noroon_be
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-noroon_be}
       MYSQL_CHARACTER_SET_SERVER: utf8mb4
       MYSQL_COLLATION_SERVER: utf8mb4_unicode_ci
     ports:

@@ -7,7 +7,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
@@ -17,7 +17,21 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "typeorm": "typeorm-ts-node-commonjs -d src/database/data-source.ts",
+    "migration:run": "yarn typeorm migration:run",
+    "migration:run:prod": "typeorm -d dist/database/data-source.js migration:run",
+    "migration:revert": "yarn typeorm migration:revert",
+    "migration:show": "yarn typeorm migration:show",
+    "db:bootstrap": "ts-node -r tsconfig-paths/register src/scripts/bootstrap-database.ts",
+    "db:bootstrap:prod": "node dist/scripts/bootstrap-database.js --production",
+    "seed:region": "ts-node -r tsconfig-paths/register src/scripts/seed-region.ts",
+    "seed:region-boundaries": "ts-node -r tsconfig-paths/register src/scripts/seed-region-boundaries.ts",
+    "seed:region-centers": "ts-node -r tsconfig-paths/register src/scripts/seed-region-centers.ts",
+    "seed:sigungu-boundaries": "ts-node -r tsconfig-paths/register src/scripts/seed-sigungu-boundaries.ts",
+    "seed:region-snapshots": "ts-node -r tsconfig-paths/register src/scripts/seed-region-snapshots.ts",
+    "seed:station-region-mapping": "ts-node -r tsconfig-paths/register src/scripts/seed-station-region-mapping.ts",
+    "seed:station": "ts-node -r tsconfig-paths/register src/scripts/seed-station.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -28,11 +42,14 @@
     "@nestjs/typeorm": "^11.0.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "csv-parse": "^6.2.1",
+    "iconv-lite": "^0.7.2",
     "mysql2": "^3.22.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "swagger-ui-express": "^5.0.1",
-    "typeorm": "^0.3.29"
+    "typeorm": "^0.3.29",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
