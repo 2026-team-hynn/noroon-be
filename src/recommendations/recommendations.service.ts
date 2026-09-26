@@ -7,6 +7,7 @@ import { Region } from '../region/entities/region.entity';
 import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Session } from '../sessions/entities/session.entity';
+import { DEFAULT_TARGET_STATION_NAME } from '../stations/default-target-station.constant';
 import { Station } from '../stations/entities/station.entity';
 import {
   CreateRecommendationDto,
@@ -487,12 +488,22 @@ export class RecommendationsService {
   }
 
   private async findTargetStation(onboarding: Onboarding | null): Promise<Station | null> {
-    if (!onboarding?.targetStationId) {
-      return null;
+    if (!onboarding) {
+      return this.findDefaultTargetStation();
+    }
+
+    if (!onboarding.targetStationId) {
+      return this.findDefaultTargetStation();
     }
 
     return this.stationRepository.findOne({
       where: { stationId: onboarding.targetStationId },
+    });
+  }
+
+  private findDefaultTargetStation(): Promise<Station | null> {
+    return this.stationRepository.findOne({
+      where: { stationName: DEFAULT_TARGET_STATION_NAME },
     });
   }
 

@@ -186,6 +186,66 @@ describe('ComparisonsService', () => {
     expect(response.ai_summary).toContain('수유동, 장위동을 비교했어요.');
   });
 
+  it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {
+    comparisonLogRepository.findOne.mockResolvedValue({
+      comparisonId: '550e8400-e29b-41d4-a716-446655440002',
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      regionCodes: ['1130510100', '1129013300'],
+    } as ComparisonLog);
+    regionRepository.find.mockResolvedValue([
+      {
+        regionCode: '1130510100',
+        regionName: '수유동',
+        sigunguName: '강북구',
+        centerLat: '37.6389000',
+        centerLng: '127.0255000',
+      } as Region,
+      {
+        regionCode: '1129013300',
+        regionName: '장위동',
+        sigunguName: '성북구',
+        centerLat: '37.6140000',
+        centerLng: '127.0430000',
+      } as Region,
+    ]);
+    regionSummaryRepository.find.mockResolvedValue([
+      {
+        regionCode: '1130510100',
+        trafficScore: 0.91,
+        convenienceScore: 0.81,
+        safetyScore: 0.74,
+        noiseScore: 0.65,
+        baseScore: 0.82,
+      } as RegionSummary,
+      {
+        regionCode: '1129013300',
+        trafficScore: 0.85,
+        convenienceScore: 0.9,
+        safetyScore: 0.8,
+        noiseScore: 0.7,
+        baseScore: 0.8,
+      } as RegionSummary,
+    ]);
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      targetStationId: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.6389000',
+      lng: '127.0255000',
+    } as Station);
+    stationRegionMappingRepository.find.mockResolvedValue([]);
+
+    const response = await service.findComparisonResult('550e8400-e29b-41d4-a716-446655440002');
+
+    expect(response.regions[0].commute_minutes).toBe(12);
+    expect(stationRepository.findOne).toHaveBeenCalledWith({
+      where: { stationName: '강남역' },
+    });
+  });
+
   it('throws INVALID_REGION_COUNT when region count is invalid', async () => {
     await expect(
       service.createComparison({

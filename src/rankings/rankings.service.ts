@@ -6,6 +6,7 @@ import { Region } from '../region/entities/region.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { StationRegionMapping } from '../region/entities/station-region-mapping.entity';
 import { Session } from '../sessions/entities/session.entity';
+import { DEFAULT_TARGET_STATION_NAME } from '../stations/default-target-station.constant';
 import { Station } from '../stations/entities/station.entity';
 import { toSupportedStationLine } from '../stations/station-line.util';
 import { RankingCategory, RankingsQueryDto, RankingSort } from './dto/rankings-query.dto';
@@ -297,19 +298,29 @@ export class RankingsService {
 
   private async findTargetStation(sessionId?: string): Promise<Station | null> {
     if (!sessionId) {
-      return null;
+      return this.findDefaultTargetStation();
     }
 
     const onboarding = await this.onboardingRepository.findOne({
       where: { sessionId },
     });
 
-    if (!onboarding?.targetStationId) {
-      return null;
+    if (!onboarding) {
+      return this.findDefaultTargetStation();
+    }
+
+    if (!onboarding.targetStationId) {
+      return this.findDefaultTargetStation();
     }
 
     return this.stationRepository.findOne({
       where: { stationId: onboarding.targetStationId },
+    });
+  }
+
+  private findDefaultTargetStation(): Promise<Station | null> {
+    return this.stationRepository.findOne({
+      where: { stationName: DEFAULT_TARGET_STATION_NAME },
     });
   }
 

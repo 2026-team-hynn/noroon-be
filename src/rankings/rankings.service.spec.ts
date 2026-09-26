@@ -304,6 +304,46 @@ describe('RankingsService', () => {
     expect(response.rankings[0].commute_minutes).toBe(12);
   });
 
+  it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      targetStationId: null,
+    });
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.6389000',
+      lng: '127.0255000',
+    });
+    queryBuilder.getRawMany.mockResolvedValue([
+      {
+        region_code: '1130510100',
+        region_name: '수유동',
+        sigungu_name: '강북구',
+        sido_code: '11',
+        sigungu_code: '11305',
+        center_lat: '37.6389000',
+        center_lng: '127.0255000',
+        noise_score: 0.7,
+        safety_score: 0.7,
+        convenience_score: 0.7,
+        traffic_score: 0.7,
+        base_score: 0.9,
+      },
+    ]);
+
+    const response = await service.findRankings({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      sort: 'commute',
+    });
+
+    expect(response.rankings[0].commute_minutes).toBe(12);
+    expect(stationRepository.findOne).toHaveBeenCalledWith({
+      where: { stationName: '강남역' },
+    });
+  });
+
   it('throws INVALID_CATEGORY when category is invalid', async () => {
     await expect(
       service.findRankings({
