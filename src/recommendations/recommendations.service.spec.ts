@@ -199,6 +199,51 @@ describe('RecommendationsService', () => {
     );
   });
 
+  it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      targetStationId: null,
+      targetStationName: null,
+      maxCommuteMinutes: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.6389000',
+      lng: '127.0255000',
+    } as Station);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1130510100',
+        regionName: '수유동',
+        sigunguName: '강북구',
+        centerLat: '37.6389000',
+        centerLng: '127.0255000',
+        noiseScore: 0.6,
+        safetyScore: 0.8,
+        convenienceScore: 0.9,
+        trafficScore: 0.95,
+        baseScore: 0.82,
+        rowhouseRent: 50,
+      }),
+    ]);
+
+    const response = await service.createRecommendation({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+    });
+
+    expect(response.recommendations[0]).toMatchObject({
+      region_code: '1130510100',
+      commute_minutes: 12,
+    });
+    expect(stationRepository.findOne).toHaveBeenCalledWith({
+      where: { stationName: '강남역' },
+    });
+  });
+
   it('finds cached recommendation result', async () => {
     const payload = {
       request_id: '550e8400-e29b-41d4-a716-446655440001',

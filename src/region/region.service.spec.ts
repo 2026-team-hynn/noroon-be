@@ -308,6 +308,51 @@ describe('RegionService', () => {
     });
   });
 
+  it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      regionName: '수유동',
+      sidoCode: '11',
+      sidoName: '서울특별시',
+      sigunguCode: '11305',
+      sigunguName: '강북구',
+      centerLat: '37.6389000',
+      centerLng: '127.0255000',
+    } as Region);
+    regionSummaryRepository.findOne.mockResolvedValue({
+      trafficScore: 0.918,
+      baseScore: 0.772,
+      featureVersion: '2026.06',
+    } as RegionSummary);
+    stationRegionMappingRepository.find.mockResolvedValue([]);
+    onboardingRepository.findOne.mockResolvedValue({
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      targetStationId: null,
+      targetStationName: null,
+      maxCommuteMinutes: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.6389000',
+      lng: '127.0255000',
+    } as Station);
+
+    await expect(
+      service.findRegionDetail('1130510100', '550e8400-e29b-41d4-a716-446655440000'),
+    ).resolves.toMatchObject({
+      commute: {
+        target_station_id: 'station_222',
+        target_station_name: '강남역',
+        minutes: 12,
+      },
+    });
+    expect(stationRepository.findOne).toHaveBeenCalledWith({
+      where: { stationName: '강남역' },
+    });
+  });
+
   it('finds region detail from snapshot data', async () => {
     regionRepository.findOne
       .mockResolvedValueOnce({
