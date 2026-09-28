@@ -185,6 +185,41 @@ describe('OnboardingService', () => {
     );
   });
 
+  it('clears every onboarding field when null is explicitly provided', async () => {
+    const onboarding = {
+      sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      depositBudget: 5000,
+      monthlyBudget: 80,
+      residencePeriodMonths: 24,
+      targetStationId: 'station_0001',
+      targetStationName: '강남역',
+      maxCommuteMinutes: 40,
+    } as Onboarding;
+
+    onboardingRepository.findOne.mockResolvedValue(onboarding);
+    onboardingRepository.save.mockResolvedValue(onboarding);
+
+    await service.updateOnboarding('550e8400-e29b-41d4-a716-446655440000', {
+      deposit_budget: null,
+      monthly_budget: null,
+      residence_period_months: null,
+      target_station_id: null,
+      target_station_name: null,
+      max_commute_minutes: null,
+    });
+
+    expect(onboardingRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        depositBudget: null,
+        monthlyBudget: null,
+        residencePeriodMonths: null,
+        targetStationId: null,
+        targetStationName: null,
+        maxCommuteMinutes: null,
+      }),
+    );
+  });
+
   it('throws ONBOARDING_NOT_FOUND when updating missing onboarding information', async () => {
     onboardingRepository.findOne.mockResolvedValue(null);
 
