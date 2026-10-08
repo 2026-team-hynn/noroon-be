@@ -52,7 +52,7 @@ export class RankingsController {
             sigungu_code: '11740',
             sigungu_name: '강동구',
             score: 82,
-            average_monthly_rent: 56,
+            housing_cost: { contract_type: 'monthly', value: 56, unit: '만원/월' },
             commute_minutes: 100,
             matched_subway_lines: ['2'],
             scores: {

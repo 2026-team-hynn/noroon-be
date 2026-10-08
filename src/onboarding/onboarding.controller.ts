@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBody,
+  ApiCreatedResponse,
   ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -26,16 +27,18 @@ export class OnboardingController {
   constructor(private readonly onboardingService: OnboardingService) {}
 
   @Post()
-  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: '온보딩 정보 저장' })
   @ApiBody({ type: CreateOnboardingDto })
-  @ApiOkResponse({
+  @ApiCreatedResponse({
     description: '온보딩 정보 저장 성공',
     type: SaveOnboardingResponseDto,
   })
   @ApiBadRequestResponse({
     description: '입력값 검증 실패',
-    schema: errorResponseSchema('INVALID_INPUT', '입력값이 올바르지 않습니다.'),
+    schema: errorResponseSchema(
+      'INVALID_HOUSING_PREFERENCE',
+      '계약 유형 또는 주거비 예산이 올바르지 않습니다.',
+    ),
   })
   @ApiNotFoundResponse({
     description: '세션 정보 없음',

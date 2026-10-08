@@ -1,4 +1,9 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Session } from '../sessions/entities/session.entity';
@@ -10,6 +15,7 @@ import {
 } from './dto/onboarding-response.dto';
 import { UpdateOnboardingDto } from './dto/update-onboarding.dto';
 import { Onboarding } from './entities/onboarding.entity';
+import { isValidHousingBudget } from '../common/housing-contract';
 
 @Injectable()
 export class OnboardingService {
@@ -23,12 +29,12 @@ export class OnboardingService {
 
   async saveOnboarding(dto: CreateOnboardingDto): Promise<SaveOnboardingResponseDto> {
     await this.validateSession(dto.session_id);
+    this.validateHousingPreference(dto.contract_type, dto.housing_budget);
 
     const onboarding = this.onboardingRepository.create({
       sessionId: dto.session_id,
-      depositBudget: dto.deposit_budget ?? null,
-      monthlyBudget: dto.monthly_budget ?? null,
-      residencePeriodMonths: dto.residence_period_months ?? null,
+      contractType: dto.contract_type,
+      housingBudget: dto.housing_budget,
       targetStationId: dto.target_station_id ?? null,
       targetStationName: dto.target_station_name ?? null,
       maxCommuteMinutes: dto.max_commute_minutes ?? null,
@@ -59,8 +65,8 @@ export class OnboardingService {
     if (!onboarding) {
       throw new NotFoundException({
         error: {
-          code: 'SESSION_NOT_FOUND',
-          message: '세션 정보를 찾을 수 없습니다.',
+          code: 'ONBOARDING_NOT_FOUND',
+          message: '온보딩 정보를 찾을 수 없습니다.',
         },
       });
     }
@@ -85,6 +91,21 @@ export class OnboardingService {
       });
     }
 
+    if (dto.contract_type === null || dto.housing_budget === null) {
+      this.invalidHousingPreference();
+    }
+    if (
+      dto.contract_type !== undefined &&
+      dto.contract_type !== onboarding.contractType &&
+      dto.housing_budget === undefined
+    ) {
+      this.invalidHousingPreference();
+    }
+    this.validateHousingPreference(
+      dto.contract_type ?? onboarding.contractType,
+      dto.housing_budget ??
+        (onboarding.housingBudget === null ? null : Number(onboarding.housingBudget)),
+    );
     this.applyUpdate(onboarding, dto);
 
     try {
@@ -114,7 +135,7 @@ export class OnboardingService {
       throw new NotFoundException({
         error: {
           code: 'SESSION_NOT_FOUND',
-          message: '온보딩 정보를 찾을 수 없습니다.',
+          message: '세션 정보를 찾을 수 없습니다.',
         },
       });
     }
@@ -126,9 +147,9 @@ export class OnboardingService {
 
     return {
       session_id: onboarding.sessionId,
-      deposit_budget: onboarding.depositBudget,
-      monthly_budget: onboarding.monthlyBudget,
-      residence_period_months: onboarding.residencePeriodMonths,
+      contract_type: onboarding.contractType,
+      housing_budget: onboarding.housingBudget === null ? null : Number(onboarding.housingBudget),
+      housing_budget_unit: onboarding.contractType === 'jeonse' ? '억원' : '만원/월',
       target_station: hasTargetStation
         ? {
             station_id: onboarding.targetStationId ?? '',
@@ -143,17 +164,8 @@ export class OnboardingService {
   }
 
   private applyUpdate(onboarding: Onboarding, dto: UpdateOnboardingDto): void {
-    if (dto.deposit_budget !== undefined) {
-      onboarding.depositBudget = dto.deposit_budget;
-    }
-
-    if (dto.monthly_budget !== undefined) {
-      onboarding.monthlyBudget = dto.monthly_budget;
-    }
-
-    if (dto.residence_period_months !== undefined) {
-      onboarding.residencePeriodMonths = dto.residence_period_months;
-    }
+    if (dto.contract_type !== undefined) onboarding.contractType = dto.contract_type;
+    if (dto.housing_budget !== undefined) onboarding.housingBudget = dto.housing_budget;
 
     if (dto.target_station_id !== undefined) {
       onboarding.targetStationId = dto.target_station_id;
@@ -166,5 +178,18 @@ export class OnboardingService {
     if (dto.max_commute_minutes !== undefined) {
       onboarding.maxCommuteMinutes = dto.max_commute_minutes;
     }
+  }
+
+  private validateHousingPreference(contractType: unknown, budget: unknown): void {
+    if (!isValidHousingBudget(contractType, budget)) this.invalidHousingPreference();
+  }
+
+  private invalidHousingPreference(): never {
+    throw new BadRequestException({
+      error: {
+        code: 'INVALID_HOUSING_PREFERENCE',
+        message: '계약 유형 또는 주거비 예산이 올바르지 않습니다.',
+      },
+    });
   }
 }

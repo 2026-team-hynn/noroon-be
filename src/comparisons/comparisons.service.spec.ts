@@ -102,7 +102,7 @@ describe('ComparisonsService', () => {
     regionSummaryRepository.find.mockResolvedValue([]);
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
-      json: async () => ({ summary: '두 지역의 교통과 주거비를 비교했어요.' }),
+      json: () => Promise.resolve({ summary: '두 지역의 교통과 주거비를 비교했어요.' }),
     } as Response);
 
     try {

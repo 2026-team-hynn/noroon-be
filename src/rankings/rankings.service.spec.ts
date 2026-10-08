@@ -6,6 +6,7 @@ import { StationRegionMapping } from '../region/entities/station-region-mapping.
 import { Session } from '../sessions/entities/session.entity';
 import { Station } from '../stations/entities/station.entity';
 import { RankingsService } from './rankings.service';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 
 type QueryBuilderMock = Pick<
   SelectQueryBuilder<RegionSummary>,
@@ -52,6 +53,7 @@ describe('RankingsService', () => {
       onboardingRepository as unknown as Repository<Onboarding>,
       stationRepository as unknown as Repository<Station>,
       stationRegionMappingRepository as unknown as Repository<StationRegionMapping>,
+      { find: jest.fn().mockResolvedValue([]) } as unknown as Repository<RegionSnapshot>,
     );
   });
 
@@ -95,6 +97,7 @@ describe('RankingsService', () => {
 
     expect(response).toEqual({
       category: 'overall',
+      contract_type: 'monthly',
       keyword: null,
       page: 1,
       size: 20,
@@ -107,7 +110,7 @@ describe('RankingsService', () => {
           sigungu_code: '11305',
           sigungu_name: '강북구',
           score: 90,
-          average_monthly_rent: null,
+          housing_cost: { contract_type: 'monthly', value: null, unit: '만원/월' },
           commute_minutes: null,
           matched_subway_lines: [],
           scores: {
@@ -124,7 +127,7 @@ describe('RankingsService', () => {
           sigungu_code: '11740',
           sigungu_name: '강동구',
           score: 82,
-          average_monthly_rent: null,
+          housing_cost: { contract_type: 'monthly', value: null, unit: '만원/월' },
           commute_minutes: null,
           matched_subway_lines: [],
           scores: {

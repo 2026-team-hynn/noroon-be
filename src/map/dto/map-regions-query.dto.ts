@@ -2,6 +2,10 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class MapRegionsQueryDto {
+  @ApiPropertyOptional({ enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
   @ApiPropertyOptional({
     example: '550e8400-e29b-41d4-a716-446655440000',
     description: '개인 조건 반영용 세션 ID',

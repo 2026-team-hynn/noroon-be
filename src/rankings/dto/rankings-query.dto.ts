@@ -20,12 +20,21 @@ export const RANKING_CATEGORY_VALUES = [
   'overall',
 ] as const;
 
-export const RANKING_SORT_VALUES = ['overall', 'rent', 'commute', 'current_location'] as const;
+export const RANKING_SORT_VALUES = [
+  'overall',
+  'housing_cost',
+  'commute',
+  'current_location',
+] as const;
 
 export type RankingCategory = (typeof RANKING_CATEGORY_VALUES)[number];
 export type RankingSort = (typeof RANKING_SORT_VALUES)[number];
 
 export class RankingsQueryDto {
+  @ApiProperty({ required: false, enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
   @ApiProperty({
     example: 'overall',
     description: '랭킹 카테고리',

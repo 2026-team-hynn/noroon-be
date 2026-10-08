@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RecommendationPriorityCategory } from './create-recommendation.dto';
+import type { ContractType, HousingCost } from '../../common/housing-contract';
+import { HousingCostDto } from '../../common/housing-cost.dto';
 
 export class RecommendationCategoryScoresDto {
   @ApiProperty({ example: 77, description: '교통 점수' })
@@ -35,12 +37,8 @@ export class RecommendationItemResponseDto {
   @ApiProperty({ example: 95, description: '사용자 우선순위 기반 매칭 점수' })
   matching_score: number;
 
-  @ApiPropertyOptional({
-    example: 56,
-    description: '평균 월세(만원)',
-    nullable: true,
-  })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiPropertyOptional({
     example: 100,
@@ -69,6 +67,9 @@ export class CreateRecommendationResponseDto {
     description: '추천 요청 ID',
   })
   request_id: string;
+
+  @ApiProperty({ enum: ['jeonse', 'monthly'] })
+  contract_type: ContractType;
 
   @ApiProperty({
     example: '파도가 잔잔한 해변을 찾는 바다거북',

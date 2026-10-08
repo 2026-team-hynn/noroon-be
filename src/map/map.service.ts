@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, In, Repository } from 'typeorm';
+import { averageHousingValue, selectContractSnapshot } from '../common/contract-snapshot';
+import { ContractType, housingCost, resolveContractType } from '../common/housing-contract';
+import { Onboarding } from '../onboarding/entities/onboarding.entity';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
+import { Session } from '../sessions/entities/session.entity';
 import { RegionBoundary, GeoJsonGeometry } from '../region/entities/region-boundary.entity';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
@@ -76,9 +81,27 @@ export class MapService {
     private readonly regionBoundaryRepository: Repository<RegionBoundary>,
     @InjectRepository(SigunguBoundary)
     private readonly sigunguBoundaryRepository: Repository<SigunguBoundary>,
+    @InjectRepository(RegionSnapshot)
+    private readonly snapshotRepository: Repository<RegionSnapshot>,
+    @InjectRepository(Onboarding)
+    private readonly onboardingRepository: Repository<Onboarding>,
+    @InjectRepository(Session)
+    private readonly sessionRepository: Repository<Session>,
   ) {}
 
   async findMapRegions(query: MapRegionsQueryDto): Promise<MapRegionsResponseDto> {
+    if (
+      query.session_id &&
+      !(await this.sessionRepository.exists({ where: { sessionId: query.session_id } }))
+    ) {
+      throw new NotFoundException({
+        error: { code: 'SESSION_NOT_FOUND', message: '세션 정보를 찾을 수 없습니다.' },
+      });
+    }
+    const onboarding = query.session_id
+      ? await this.onboardingRepository.findOne({ where: { sessionId: query.session_id } })
+      : null;
+    const contractType = resolveContractType(onboarding?.contractType, query.contract_type);
     const queryBuilder = this.regionMappingRepository
       .createQueryBuilder('mapping')
       .innerJoin('mapping.region', 'region')
@@ -126,13 +149,26 @@ export class MapService {
     }
 
     const rows = await queryBuilder.getRawMany<MapRegionRaw>();
+    const snapshots = rows.length
+      ? await this.snapshotRepository.find({
+          where: { regionCode: In(rows.map((row) => row.region_code)) },
+        })
+      : [];
+    const snapshotMap = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
 
     return {
-      regions: rows.map((row) => this.toResponseDto(row)),
+      contract_type: contractType,
+      regions: rows.map((row) =>
+        this.toResponseDto(row, contractType, snapshotMap.get(row.region_code) ?? null),
+      ),
     };
   }
 
-  private toResponseDto(row: MapRegionRaw): MapRegionItemResponseDto {
+  private toResponseDto(
+    row: MapRegionRaw,
+    contractType: ContractType,
+    snapshot: RegionSnapshot | null,
+  ): MapRegionItemResponseDto {
     return {
       region_code: row.region_code,
       region_name: row.region_name,
@@ -143,7 +179,10 @@ export class MapService {
       center_lat: row.center_lat === null ? null : Number(row.center_lat),
       center_lng: row.center_lng === null ? null : Number(row.center_lng),
       score: row.score === null ? null : Number(row.score),
-      average_monthly_rent: null,
+      housing_cost: housingCost(
+        contractType,
+        averageHousingValue(selectContractSnapshot(snapshot?.housingSnapshot, contractType)),
+      ),
       commute_minutes: null,
       is_compared: false,
     };
@@ -445,13 +484,13 @@ export class MapService {
     if (geometry.type === 'Polygon') {
       return {
         type: geometry.type,
-        coordinates: geometry.coordinates.map((ring) => this.simplifyRing(ring)),
+        coordinates: (geometry.coordinates as number[][][]).map((ring) => this.simplifyRing(ring)),
       };
     }
 
     return {
       type: geometry.type,
-      coordinates: geometry.coordinates.map((polygon) =>
+      coordinates: (geometry.coordinates as number[][][][]).map((polygon) =>
         polygon.map((ring) => this.simplifyRing(ring)),
       ),
     };

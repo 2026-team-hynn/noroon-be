@@ -21,6 +21,8 @@ import {
 } from './dto/comparison-response.dto';
 import { CreateComparisonDto } from './dto/create-comparison.dto';
 import { ComparisonLog } from './entities/comparison-log.entity';
+import { ContractType, housingCost, resolveContractType } from '../common/housing-contract';
+import { selectContractSnapshot } from '../common/contract-snapshot';
 
 const SEOUL_SIDO_CODE = '11';
 const COMPARISON_SCORING_VERSION = 'be-comparison-v1';
@@ -106,6 +108,10 @@ export class ComparisonsService {
     if (body.session_id) {
       await this.assertSessionExists(body.session_id);
     }
+    const onboarding = body.session_id
+      ? await this.onboardingRepository.findOne({ where: { sessionId: body.session_id } })
+      : null;
+    const contractType = resolveContractType(onboarding?.contractType, body.contract_type);
 
     const [regions, summaries] = await Promise.all([
       this.findRegions(regionCodes),
@@ -127,11 +133,12 @@ export class ComparisonsService {
 
     const comparisonId = randomUUID();
     const firstSummary = summaries[0] ?? null;
-    const aiSummary = await this.findAiSummary(regionCodes);
+    const aiSummary = await this.findAiSummary(regionCodes, contractType);
 
     await this.comparisonLogRepository.save({
       comparisonId,
       sessionId: body.session_id ?? null,
+      contractType,
       regionCodes,
       featureVersion: firstSummary?.featureVersion ?? null,
       modelVersion: firstSummary?.modelVersion ?? COMPARISON_SCORING_VERSION,
@@ -167,7 +174,7 @@ export class ComparisonsService {
         }),
         this.findTargetStation(comparison.sessionId),
         this.findAiFeatureMap(comparison.regionCodes),
-        this.findAiHousingVisualizationMap(comparison.regionCodes),
+        this.findAiHousingVisualizationMap(comparison.regionCodes, comparison.contractType),
       ]);
     const regionMap = new Map(regions.map((region) => [region.regionCode, region]));
     const summaryMap = new Map(summaries.map((summary) => [summary.regionCode, summary]));
@@ -190,12 +197,14 @@ export class ComparisonsService {
           targetStation,
           aiFeatures.get(regionCode) ?? null,
           aiHousingVisualizations.get(regionCode) ?? null,
+          comparison.contractType,
         );
       }),
     );
 
     return {
       comparison_id: comparison.comparisonId,
+      contract_type: comparison.contractType,
       regions: responseRegions,
       category_top_regions: this.findCategoryTopRegions(responseRegions),
       ai_summary: comparison.aiSummary ?? this.buildComparisonSummary(responseRegions),
@@ -228,6 +237,7 @@ export class ComparisonsService {
     targetStation: Station | null,
     aiFeature: AiFeatureResponse | null,
     aiHousingVisualization: AiHousingVisualizationResponse | null,
+    contractType: ContractType,
   ): Promise<ComparisonRegionResponseDto> {
     const rentByHousingType = this.toComparisonRentByHousingType(aiHousingVisualization);
 
@@ -236,45 +246,45 @@ export class ComparisonsService {
       region_name: region.regionName,
       sigungu_name: region.sigunguName,
       score: this.toFrontendScore(aiFeature?.base_score ?? summary?.baseScore),
-      average_monthly_rent: this.calculateAverageMonthlyRent(rentByHousingType),
+      housing_cost: housingCost(contractType, this.calculateAverageMonthlyRent(rentByHousingType)),
       commute_minutes: this.calculateCommuteMinutes(region, targetStation),
       scores: this.toComparisonScores(summary, aiFeature),
-      rent_by_housing_type: rentByHousingType,
+      housing_cost_by_housing_type: rentByHousingType,
       nearby_stations: await this.findNearbyStations(region.regionCode),
     };
   }
 
   private toComparisonRentByHousingType(
     housingVisualization: AiHousingVisualizationResponse | null,
-  ): ComparisonRegionResponseDto['rent_by_housing_type'] {
+  ): ComparisonRegionResponseDto['housing_cost_by_housing_type'] {
     if (!housingVisualization) {
       return DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
         housing_type: housingType,
-        average_monthly_rent: null,
+        average_value: null,
       }));
     }
 
     return [
       {
         housing_type: 'villa',
-        average_monthly_rent: housingVisualization.housing?.rowhouse?.value ?? null,
+        average_value: housingVisualization.housing?.rowhouse?.value ?? null,
       },
       {
         housing_type: 'officetel',
-        average_monthly_rent: housingVisualization.housing?.officetel?.value ?? null,
+        average_value: housingVisualization.housing?.officetel?.value ?? null,
       },
       {
         housing_type: 'apartment',
-        average_monthly_rent: housingVisualization.housing?.apartment?.value ?? null,
+        average_value: housingVisualization.housing?.apartment?.value ?? null,
       },
     ];
   }
 
   private calculateAverageMonthlyRent(
-    rentByHousingType: ComparisonRegionResponseDto['rent_by_housing_type'],
+    rentByHousingType: ComparisonRegionResponseDto['housing_cost_by_housing_type'],
   ): number | null {
     const rents = rentByHousingType
-      .map((rent) => rent.average_monthly_rent)
+      .map((rent) => rent.average_value)
       .filter((rent): rent is number => rent !== null);
 
     if (rents.length === 0) {
@@ -283,7 +293,7 @@ export class ComparisonsService {
 
     const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
 
-    return Math.round(averageRent * 10) / 10;
+    return Math.round(averageRent * 100) / 100;
   }
 
   private toComparisonScores(
@@ -469,9 +479,10 @@ export class ComparisonsService {
 
   private async findAiHousingVisualizationMap(
     regionCodes: string[],
+    contractType: ContractType,
   ): Promise<Map<string, AiHousingVisualizationResponse>> {
     const visualizations = await Promise.all(
-      regionCodes.map((regionCode) => this.findAiHousingVisualization(regionCode)),
+      regionCodes.map((regionCode) => this.findAiHousingVisualization(regionCode, contractType)),
     );
 
     return new Map(
@@ -486,15 +497,16 @@ export class ComparisonsService {
 
   private async findAiHousingVisualization(
     regionCode: string,
+    contractType: ContractType,
   ): Promise<AiHousingVisualizationResponse | null> {
     const snapshot = await this.regionSnapshotRepository.findOne({
       where: { regionCode },
       select: ['housingSnapshot'],
     });
-    const housingSnapshot = snapshot?.housingSnapshot as
-      | AiHousingVisualizationResponse
-      | null
-      | undefined;
+    const housingSnapshot = selectContractSnapshot(
+      snapshot?.housingSnapshot,
+      contractType,
+    ) as unknown as AiHousingVisualizationResponse | null;
 
     if (housingSnapshot) {
       return housingSnapshot;
@@ -503,7 +515,10 @@ export class ComparisonsService {
     return null;
   }
 
-  private async findAiSummary(regionCodes: string[]): Promise<string | null> {
+  private async findAiSummary(
+    regionCodes: string[],
+    contractType: ContractType,
+  ): Promise<string | null> {
     const aiServerBaseUrl = this.getAiServerApiBaseUrl();
 
     if (!aiServerBaseUrl) {
@@ -519,7 +534,7 @@ export class ComparisonsService {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ region_codes: regionCodes, contract_type: 'monthly' }),
+        body: JSON.stringify({ region_codes: regionCodes, contract_type: contractType }),
         signal: controller.signal,
       });
 

@@ -56,26 +56,18 @@ export class OnboardingResponseDto {
   })
   session_id: string;
 
-  @ApiPropertyOptional({
-    example: 5000,
-    description: '보증금 예산(만원)',
-    nullable: true,
-  })
-  deposit_budget: number | null;
+  @ApiProperty({ enum: ['jeonse', 'monthly'], example: 'jeonse' })
+  contract_type: 'jeonse' | 'monthly';
 
   @ApiPropertyOptional({
-    example: 80,
-    description: '월 주거비 예산(만원)',
+    example: 3.5,
+    description: '전세는 억원, 월세는 만원/월 기준 예산',
     nullable: true,
   })
-  monthly_budget: number | null;
+  housing_budget: number | null;
 
-  @ApiPropertyOptional({
-    example: 24,
-    description: '예상 거주 기간(개월)',
-    nullable: true,
-  })
-  residence_period_months: number | null;
+  @ApiProperty({ enum: ['억원', '만원/월'], example: '억원' })
+  housing_budget_unit: '억원' | '만원/월';
 
   @ApiPropertyOptional({
     description: '기준 지하철역 정보',

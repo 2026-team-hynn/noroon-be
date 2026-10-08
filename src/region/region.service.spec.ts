@@ -35,8 +35,8 @@ describe('RegionService', () => {
     Pick<Repository<Region>, 'createQueryBuilder' | 'find' | 'findOne'>
   >;
   let regionMappingRepository: jest.Mocked<Pick<Repository<RegionMapping>, 'find'>>;
-  let regionSummaryRepository: jest.Mocked<Pick<Repository<RegionSummary>, 'findOne'>>;
-  let regionSnapshotRepository: jest.Mocked<Pick<Repository<RegionSnapshot>, 'findOne'>>;
+  let regionSummaryRepository: jest.Mocked<Pick<Repository<RegionSummary>, 'findOne' | 'find'>>;
+  let regionSnapshotRepository: jest.Mocked<Pick<Repository<RegionSnapshot>, 'findOne' | 'find'>>;
   let searchKeywordLogRepository: jest.Mocked<
     Pick<Repository<SearchKeywordLog>, 'save' | 'find' | 'delete'>
   >;
@@ -76,9 +76,11 @@ describe('RegionService', () => {
     };
     regionSummaryRepository = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
     };
     regionSnapshotRepository = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
     };
     searchKeywordLogRepository = {
       save: jest.fn(),
@@ -181,6 +183,11 @@ describe('RegionService', () => {
       baseScore: 77.2,
       featureVersion: '2026.06',
     } as RegionSummary);
+    regionSummaryRepository.find.mockResolvedValue(
+      [87, 86, 85, 84, 83, 82, 81, 77.2, 70, 69].map(
+        (baseScore) => ({ baseScore }) as RegionSummary,
+      ),
+    );
     stationRegionMappingRepository.find.mockResolvedValue([
       {
         station: {
@@ -204,8 +211,8 @@ describe('RegionService', () => {
       center_lng: 127.0255,
       data_version: '2026.06',
       score: 77,
-      rank_percentile: null,
-      average_monthly_rent: null,
+      rank_percentile: { top_percent: 80, percentile_label: 'bottom', display_percent: 30 },
+      housing_cost: { contract_type: 'monthly', value: null, unit: '만원/월' },
       commute: {
         target_station_id: null,
         target_station_name: null,
@@ -223,21 +230,21 @@ describe('RegionService', () => {
         base_score: 77,
       },
       top_features: ['traffic', 'convenience'],
-      rent_by_housing_type: [
+      housing_cost_by_housing_type: [
         {
           housing_type: 'villa',
-          average_monthly_rent: null,
-          seoul_average_monthly_rent: null,
+          average_value: null,
+          seoul_average_value: null,
         },
         {
           housing_type: 'officetel',
-          average_monthly_rent: null,
-          seoul_average_monthly_rent: null,
+          average_value: null,
+          seoul_average_value: null,
         },
         {
           housing_type: 'apartment',
-          average_monthly_rent: null,
-          seoul_average_monthly_rent: null,
+          average_value: null,
+          seoul_average_value: null,
         },
       ],
       nearby_stations: [
@@ -250,7 +257,7 @@ describe('RegionService', () => {
       ],
       similar_regions: {
         score: [],
-        rent: [],
+        housing_cost: [],
         traffic: [],
       },
     });
@@ -306,6 +313,14 @@ describe('RegionService', () => {
     expect(sessionRepository.exists).toHaveBeenCalledWith({
       where: { sessionId: '550e8400-e29b-41d4-a716-446655440000' },
     });
+  });
+
+  it('rejects a contract type conflicting with onboarding', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({ contractType: 'jeonse' } as Onboarding);
+    await expect(
+      service.findRegionDetail('1130510100', '550e8400-e29b-41d4-a716-446655440000', 'monthly'),
+    ).rejects.toMatchObject({ response: { error: { code: 'CONTRACT_TYPE_MISMATCH' } } });
   });
 
   it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {
@@ -461,7 +476,7 @@ describe('RegionService', () => {
     await expect(service.findRegionDetail('1111010200')).resolves.toMatchObject({
       data_version: '2026.08',
       score: 57,
-      average_monthly_rent: 686.7,
+      housing_cost: { contract_type: 'monthly', value: 686.67, unit: '만원/월' },
       scores: {
         noise: 85,
         safety: 60,
@@ -469,21 +484,21 @@ describe('RegionService', () => {
         traffic: 90,
         base_score: 57,
       },
-      rent_by_housing_type: [
+      housing_cost_by_housing_type: [
         {
           housing_type: 'villa',
-          average_monthly_rent: 686.67,
-          seoul_average_monthly_rent: 644.97,
+          average_value: 686.67,
+          seoul_average_value: 644.97,
         },
         {
           housing_type: 'officetel',
-          average_monthly_rent: null,
-          seoul_average_monthly_rent: 470.93,
+          average_value: null,
+          seoul_average_value: 470.93,
         },
         {
           housing_type: 'apartment',
-          average_monthly_rent: null,
-          seoul_average_monthly_rent: 1791.25,
+          average_value: null,
+          seoul_average_value: 1791.25,
         },
       ],
       similar_regions: {
@@ -544,8 +559,10 @@ describe('RegionService', () => {
       metrics: [],
       summary: {
         description: '수유동의 소음 점수는 70점입니다.',
+        mentioned_metrics: [],
       },
-      rent_by_housing_type: [],
+      housing_cost: null,
+      housing_cost_by_housing_type: [],
       demographics: null,
     });
   });
@@ -581,8 +598,16 @@ describe('RegionService', () => {
 
     const result = await service.findRegionAnalysis('1130510100', { category: 'noise' });
 
-    expect(result.percentile).toEqual({ direction: 'bottom', percent: 11 });
-    expect(result.metrics[0].percentile).toEqual({ direction: 'top', percent: 1 });
+    expect(result.percentile).toEqual({
+      top_percent: 89,
+      percentile_label: 'bottom',
+      display_percent: 11,
+    });
+    expect(result.metrics[0].percentile).toEqual({
+      top_percent: 1,
+      percentile_label: 'top',
+      display_percent: 1,
+    });
   });
 
   it('finds demographic analysis', async () => {
@@ -604,12 +629,76 @@ describe('RegionService', () => {
     ).resolves.toMatchObject({
       category: 'demographics',
       score: null,
-      rent_by_housing_type: [],
+      housing_cost_by_housing_type: [],
       demographics: {
         age_groups: [],
         foreign_resident_ratio: null,
         single_household_ratio: null,
       },
+    });
+  });
+
+  it('keeps jeonse values below one eok unchanged and preserves v3 percentile', async () => {
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      regionName: '수유동',
+      sidoCode: '11',
+      sigunguCode: '11305',
+    } as Region);
+    regionSummaryRepository.findOne.mockResolvedValue(null);
+    regionSnapshotRepository.findOne.mockResolvedValue({
+      analysisSnapshot: {
+        housing: {
+          jeonse: {
+            region_code: '1130510100',
+            region_name: '수유동',
+            category: 'housing',
+            comparison: { region_average: 0.8, sigungu_average: 1.2, sido_average: 2.3 },
+            housing_cost_by_housing_type: [
+              { housing_type: 'villa', average_value: 0.8, seoul_average_value: 2.3 },
+            ],
+            summary: {
+              description: '전세 부담이 낮습니다.',
+              mentioned_metrics: ['housing_jeonse_deposit'],
+            },
+          },
+          monthly: null,
+        },
+        traffic: {
+          region_code: '1130510100',
+          region_name: '수유동',
+          category: 'traffic',
+          percentile: { top_percent: 88.87, percentile_label: 'bottom', display_percent: 11 },
+          metrics: [
+            {
+              metric_key: 'subway_accessibility_score',
+              display_name: '지하철 접근성',
+              unit: '점',
+              display_value: 88.4,
+              top_percent: 4.28,
+              percentile_label: 'top',
+              display_percent: 4,
+            },
+          ],
+        },
+      },
+    } as RegionSnapshot);
+    const housing = await service.findRegionAnalysis('1130510100', {
+      category: 'housing',
+      contract_type: 'jeonse',
+    });
+    expect(housing.housing_cost).toEqual({ contract_type: 'jeonse', value: 0.8, unit: '억원' });
+    expect(housing.comparison.region_average).toBe(0.8);
+    const traffic = await service.findRegionAnalysis('1130510100', { category: 'traffic' });
+    expect(traffic.percentile).toEqual({
+      top_percent: 88.87,
+      percentile_label: 'bottom',
+      display_percent: 11,
+    });
+    expect(traffic.metrics[0]).toMatchObject({
+      metric_key: 'subway_accessibility_score',
+      top_percent: 4.28,
+      display_percent: 4,
     });
   });
 
@@ -633,6 +722,7 @@ describe('RegionService', () => {
       }),
     ).resolves.toEqual({
       keyword: '수유',
+      contract_type: 'monthly',
       total_count: 1,
       sort: 'relevance',
       regions: [
@@ -643,7 +733,7 @@ describe('RegionService', () => {
           short_summary: '교통 접근성이 우수한 지역',
           center_lat: 37.6389,
           center_lng: 127.0255,
-          average_monthly_rent: null,
+          housing_cost: { contract_type: 'monthly', value: null, unit: '만원/월' },
           distance_km: null,
           target_station_distance_km: null,
           matched_stations: [],

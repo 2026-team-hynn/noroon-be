@@ -19,6 +19,9 @@ export class ComparisonLog {
   @Column({ name: 'session_id', type: 'char', length: 36, nullable: true })
   sessionId: string | null;
 
+  @Column({ name: 'contract_type', type: 'varchar', length: 10, default: 'monthly' })
+  contractType: 'jeonse' | 'monthly';
+
   @Column({ name: 'region_codes', type: 'json' })
   regionCodes: string[];
 

@@ -10,6 +10,10 @@ import {
 } from 'class-validator';
 
 export class CreateComparisonDto {
+  @ApiProperty({ required: false, enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
   @ApiProperty({
     example: '550e8400-e29b-41d4-a716-446655440000',
     description: '비교함 저장 및 기준 역 소요시간 계산용 세션 ID',

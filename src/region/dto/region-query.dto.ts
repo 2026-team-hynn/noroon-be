@@ -17,7 +17,7 @@ import {
 export const REGION_SEARCH_SORT_VALUES = [
   'relevance',
   'distance',
-  'rent',
+  'housing_cost',
   'target_station_distance',
 ] as const;
 
@@ -84,6 +84,11 @@ export class SearchRegionsQueryDto {
   @IsOptional()
   @IsUUID()
   session_id?: string;
+
+  @ApiProperty({ required: false, enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
 
   @ApiProperty({
     example: 37.5665,
@@ -253,6 +258,11 @@ export class RegionDetailQueryDto {
   @IsOptional()
   @IsUUID()
   session_id?: string;
+
+  @ApiProperty({ required: false, enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
 }
 
 export class RegionAnalysisQueryDto {
@@ -263,6 +273,16 @@ export class RegionAnalysisQueryDto {
   })
   @IsIn(REGION_ANALYSIS_CATEGORY_VALUES)
   category: RegionAnalysisCategory;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsUUID()
+  session_id?: string;
+
+  @ApiProperty({ required: false, enum: ['jeonse', 'monthly'] })
+  @IsOptional()
+  @IsString()
+  contract_type?: string;
 }
 
 export class AdminCodeParamDto {

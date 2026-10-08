@@ -18,26 +18,11 @@ export class Onboarding {
   })
   sessionId: string;
 
-  @Column({
-    name: 'deposit_budget',
-    type: 'float',
-    nullable: true,
-  })
-  depositBudget: number | null;
+  @Column({ name: 'contract_type', type: 'varchar', length: 10 })
+  contractType: 'jeonse' | 'monthly';
 
-  @Column({
-    name: 'monthly_budget',
-    type: 'float',
-    nullable: true,
-  })
-  monthlyBudget: number | null;
-
-  @Column({
-    name: 'residence_period_months',
-    type: 'int',
-    nullable: true,
-  })
-  residencePeriodMonths: number | null;
+  @Column({ name: 'housing_budget', type: 'decimal', precision: 10, scale: 2, nullable: true })
+  housingBudget: number | null;
 
   @Column({
     name: 'target_station_id',

@@ -1,4 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
+import type { ContractType, HousingCost } from '../../common/housing-contract';
+import { HousingCostDto } from '../../common/housing-cost.dto';
 
 export class RankingScoresResponseDto {
   @ApiProperty({ example: 43, description: '교통 점수' })
@@ -33,8 +35,8 @@ export class RankingItemResponseDto {
   @ApiProperty({ example: 82, description: '랭킹 기준 점수' })
   score: number;
 
-  @ApiProperty({ example: 56, nullable: true, description: '평균 월세(만원)' })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiProperty({ example: 100, nullable: true, description: '기준 역까지 예상 소요시간(분)' })
   commute_minutes: number | null;
@@ -47,6 +49,8 @@ export class RankingItemResponseDto {
 }
 
 export class RankingsResponseDto {
+  @ApiProperty({ enum: ['jeonse', 'monthly'] })
+  contract_type: ContractType;
   @ApiProperty({ example: 'overall', description: '랭킹 카테고리' })
   category: string;
 

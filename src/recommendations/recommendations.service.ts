@@ -1,4 +1,9 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -21,6 +26,8 @@ import {
 } from './dto/recommendation-response.dto';
 import { RecommendationRequestLog } from './entities/recommendation-request-log.entity';
 import { RecommendationResultCache } from './entities/recommendation-result-cache.entity';
+import { ContractType, housingCost, isValidHousingBudget } from '../common/housing-contract';
+import { selectContractSnapshot } from '../common/contract-snapshot';
 
 interface RecommendationPayload extends RecommendationResultResponseDto {
   weights: Record<RecommendationPriorityCategory, number>;
@@ -68,8 +75,8 @@ interface RecommendationCandidate {
   safetyScore: number | null | undefined;
   noiseScore: number | null | undefined;
   baseScore: number | null | undefined;
-  averageMonthlyRent: number | null;
-  monthlyHousingCosts: number[];
+  housingValue: number | null;
+  contractType: ContractType;
   featureVersion: string | null;
 }
 
@@ -211,11 +218,23 @@ export class RecommendationsService {
         relations: ['region'],
       }),
     ]);
+    if (
+      !onboarding ||
+      onboarding.housingBudget === null ||
+      !isValidHousingBudget(onboarding.contractType, Number(onboarding.housingBudget))
+    ) {
+      throw new BadRequestException({
+        error: {
+          code: 'ONBOARDING_INCOMPLETE',
+          message: '계약 유형과 주거비 예산을 설정해주세요.',
+        },
+      });
+    }
     const targetStation = await this.findTargetStation(onboarding);
     const weights = this.toPriorityWeights(body.priority_categories);
     const summaryMap = new Map(summaries.map((summary) => [summary.regionCode, summary.summary]));
     const candidates = this.filterCandidatesByOnboarding(
-      await this.findSnapshotRecommendationCandidates(summaryMap),
+      await this.findSnapshotRecommendationCandidates(summaryMap, onboarding.contractType),
       onboarding,
       targetStation,
     );
@@ -242,6 +261,7 @@ export class RecommendationsService {
     const dataVersion = candidates[0]?.featureVersion ?? null;
     const payload: RecommendationPayload = {
       request_id: requestId,
+      contract_type: onboarding.contractType,
       session_id: body.session_id,
       persona_type: persona.persona_type,
       persona_title: persona.persona_title,
@@ -276,6 +296,7 @@ export class RecommendationsService {
 
     return {
       request_id: payload.request_id,
+      contract_type: payload.contract_type,
       persona_type: payload.persona_type,
       persona_title: payload.persona_title,
       persona_animal: payload.persona_animal,
@@ -302,6 +323,7 @@ export class RecommendationsService {
 
     return {
       request_id: payload.request_id,
+      contract_type: payload.contract_type,
       session_id: payload.session_id,
       persona_type: payload.persona_type,
       persona_title: payload.persona_title,
@@ -344,7 +366,7 @@ export class RecommendationsService {
       region_name: candidate.regionName,
       sigungu_name: candidate.sigunguName,
       matching_score: Math.round(matchingScore),
-      average_monthly_rent: candidate.averageMonthlyRent,
+      housing_cost: housingCost(candidate.contractType, candidate.housingValue),
       commute_minutes: this.calculateCommuteMinutes(candidate.region, targetStation),
       category_scores: categoryScores,
       summary: candidate.summary,
@@ -362,6 +384,7 @@ export class RecommendationsService {
 
   private async findSnapshotRecommendationCandidates(
     summaryMap: Map<string, string | null>,
+    contractType: ContractType,
   ): Promise<RecommendationCandidate[]> {
     const snapshots = await this.regionSnapshotRepository.find({
       relations: ['region'],
@@ -370,13 +393,16 @@ export class RecommendationsService {
     const candidates: Array<RecommendationCandidate | null> = snapshots.map((snapshot) => {
       const region = snapshot.region;
       const feature = snapshot.featureSnapshot as AiFeatureResponse | null | undefined;
-      const housing = snapshot.housingSnapshot as AiHousingVisualizationResponse | null | undefined;
+      const housing = selectContractSnapshot(
+        snapshot.housingSnapshot,
+        contractType,
+      ) as AiHousingVisualizationResponse | null;
 
       if (!region || region.sidoCode !== SEOUL_SIDO_CODE || !feature) {
         return null;
       }
 
-      const monthlyHousingCosts = this.findMonthlyHousingCosts(housing);
+      const housingValues = this.findHousingValues(housing);
 
       return {
         regionCode: region.regionCode,
@@ -389,8 +415,8 @@ export class RecommendationsService {
         safetyScore: feature.safety_score,
         noiseScore: feature.noise_score,
         baseScore: feature.base_score,
-        averageMonthlyRent: this.calculateAverage(monthlyHousingCosts),
-        monthlyHousingCosts,
+        housingValue: this.calculateAverage(housingValues),
+        contractType,
         featureVersion: feature.data_version ?? feature.feature_version ?? null,
       };
     });
@@ -405,15 +431,11 @@ export class RecommendationsService {
     onboarding: Onboarding | null,
     targetStation: Station | null,
   ): RecommendationCandidate[] {
-    const monthlyBudget = this.calculateMonthlyHousingBudget(onboarding);
+    const budget =
+      onboarding?.housingBudget === null || !onboarding ? null : Number(onboarding.housingBudget);
 
     return candidates.filter((candidate) => {
-      if (
-        monthlyBudget !== null &&
-        !candidate.monthlyHousingCosts.some(
-          (monthlyHousingCost) => monthlyHousingCost <= monthlyBudget,
-        )
-      ) {
+      if (budget !== null && (candidate.housingValue === null || candidate.housingValue > budget)) {
         return false;
       }
 
@@ -429,33 +451,8 @@ export class RecommendationsService {
     });
   }
 
-  private calculateMonthlyHousingBudget(onboarding: Onboarding | null): number | null {
-    if (!onboarding) {
-      return null;
-    }
-
-    const residencePeriodMonths = onboarding.residencePeriodMonths;
-    const monthlyBudget = onboarding.monthlyBudget ?? 0;
-    const depositBudget = onboarding.depositBudget ?? 0;
-
-    if (residencePeriodMonths && residencePeriodMonths > 0) {
-      const monthlyHousingBudget =
-        (depositBudget + monthlyBudget * residencePeriodMonths) / residencePeriodMonths;
-
-      return Math.round(monthlyHousingBudget * 10) / 10;
-    }
-
-    return onboarding.monthlyBudget ?? null;
-  }
-
-  private findMonthlyHousingCosts(
-    housing: AiHousingVisualizationResponse | null | undefined,
-  ): number[] {
-    return [
-      housing?.housing?.rowhouse,
-      housing?.housing?.officetel,
-      housing?.housing?.apartment,
-    ]
+  private findHousingValues(housing: AiHousingVisualizationResponse | null | undefined): number[] {
+    return [housing?.housing?.rowhouse, housing?.housing?.officetel, housing?.housing?.apartment]
       .filter((item) => (item?.count ?? 0) > 0)
       .map((item) => this.toNullableNumber(item?.value ?? null))
       .filter((value): value is number => value !== null);
@@ -468,7 +465,7 @@ export class RecommendationsService {
 
     const average = values.reduce((sum, value) => sum + value, 0) / values.length;
 
-    return Math.round(average * 10) / 10;
+    return Math.round(average * 100) / 100;
   }
 
   private buildPersona(priorityCategories: RecommendationPriorityCategory[]): Persona {

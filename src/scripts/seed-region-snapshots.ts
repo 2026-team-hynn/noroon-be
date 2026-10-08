@@ -47,6 +47,7 @@ interface SnapshotPayload {
   population: RegionSnapshotJson | null;
   recommendation: RegionSnapshotJson | null;
   analysis: RegionSnapshotJson | null;
+  summaryAvailable?: boolean;
 }
 
 interface AiCategorySummary extends RegionSnapshotJson {
@@ -60,9 +61,13 @@ interface AiCategorySummary extends RegionSnapshotJson {
 const SEOUL_SIDO_CODE = '11';
 const ANALYSIS_SCORE_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
 const AI_SUMMARY_CATEGORIES = [
-  'convenience', 'safety', 'noise', 'demographics', 'traffic', 'housing',
+  'convenience',
+  'safety',
+  'noise',
+  'demographics',
+  'traffic',
+  'housing',
 ] as const;
-// The current onboarding and FE expose monthly rent only.
 const AI_CONTRACT_TYPE = 'monthly';
 const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
 const SNAPSHOT_REQUEST_TIMEOUT_MS = Number(process.env.REGION_SNAPSHOT_TIMEOUT_MS ?? 30000);
@@ -154,11 +159,19 @@ async function saveRegionSnapshot(
       'analysisSnapshot',
     ],
   });
-  const payload = await fetchRegionSnapshot(
-    aiServerBaseUrl,
-    region.regionCode,
-    existingSnapshot,
-  );
+  const payload = await fetchRegionSnapshot(aiServerBaseUrl, region.regionCode, existingSnapshot);
+
+  if (payload.summaryAvailable === false) return false;
+
+  if (!SHOULD_REFRESH_FEATURE_ONLY && !SHOULD_REFRESH_DETAIL_ONLY) {
+    const complete = await enrichContractSnapshots(
+      aiServerBaseUrl,
+      region.regionCode,
+      payload,
+      existingSnapshot,
+    );
+    if (!complete) return false;
+  }
 
   if (!payload.feature) {
     return false;
@@ -210,6 +223,67 @@ async function saveRegionSnapshot(
   return true;
 }
 
+async function enrichContractSnapshots(
+  aiServerBaseUrl: string,
+  regionCode: string,
+  payload: SnapshotPayload,
+  existing: RegionSnapshot | null,
+): Promise<boolean> {
+  if (!payload.feature) return false;
+  if (
+    SHOULD_REFRESH_HOUSING_ONLY ||
+    (!SHOULD_REFRESH_AI_SUMMARY_ONLY && !SHOULD_REFRESH_RECOMMENDATION_ONLY)
+  ) {
+    const jeonse = await fetchJson(
+      `${aiServerBaseUrl}/regions/${regionCode}/housing/visualization?contract_type=jeonse`,
+    );
+    if (!payload.housing || !jeonse) return false;
+    payload.housing = { monthly: payload.housing, jeonse };
+  }
+  if (
+    SHOULD_REFRESH_RECOMMENDATION_ONLY ||
+    (!SHOULD_REFRESH_AI_SUMMARY_ONLY && !SHOULD_REFRESH_HOUSING_ONLY)
+  ) {
+    const jeonse = await fetchJson(
+      `${aiServerBaseUrl}/regions/${regionCode}/recommendations?contract_type=jeonse`,
+    );
+    if (!payload.recommendation || !jeonse) return false;
+    payload.recommendation = { monthly: payload.recommendation, jeonse };
+  }
+  const refreshSummary =
+    SHOULD_REFRESH_AI_SUMMARY_ONLY ||
+    (SHOULD_REFRESH_AI_SUMMARY &&
+      !SHOULD_REFRESH_HOUSING_ONLY &&
+      !SHOULD_REFRESH_RECOMMENDATION_ONLY);
+  const jeonseSummary = refreshSummary
+    ? await fetchSingleRegionSummary(aiServerBaseUrl, regionCode, 'jeonse')
+    : null;
+  if (refreshSummary && !jeonseSummary) return false;
+  const housingPair = payload.housing ?? existing?.housingSnapshot ?? null;
+  const monthlyHousing = (housingPair?.monthly ?? housingPair) as RegionSnapshotJson | null;
+  const jeonseHousing = (housingPair?.jeonse ?? null) as RegionSnapshotJson | null;
+  if (payload.analysis) {
+    const oldHousing = existing?.analysisSnapshot?.housing as RegionSnapshotJson | undefined;
+    const monthlyDescription =
+      getExistingSummaryDescription(payload.analysis, 'housing') ??
+      getExistingSummaryDescription(existing?.analysisSnapshot ?? null, 'housing');
+    const jeonseDescription =
+      getAiCategorySummaryDescription(jeonseSummary, 'housing') ??
+      toNullableString(getNestedValue(oldHousing ?? null, ['jeonse', 'summary', 'description']));
+    payload.analysis.housing = {
+      monthly: buildHousingAnalysis(payload.feature, monthlyHousing, monthlyDescription, 'monthly'),
+      jeonse: buildHousingAnalysis(
+        payload.feature,
+        jeonseHousing,
+        jeonseDescription,
+        'jeonse',
+        getAiCategoryMentionedMetrics(jeonseSummary, 'housing'),
+      ),
+    };
+  }
+  return true;
+}
+
 async function fetchRegionSnapshot(
   aiServerBaseUrl: string,
   regionCode: string,
@@ -236,6 +310,7 @@ async function fetchRegionSnapshot(
 
     return {
       feature,
+      summaryAvailable: aiSummary !== null,
       comparison: existingSnapshot?.comparisonSnapshot ?? null,
       percentile: existingSnapshot?.percentileSnapshot ?? null,
       housing: existingSnapshot?.housingSnapshot ?? null,
@@ -421,6 +496,7 @@ async function fetchRegionSnapshot(
 
   return {
     feature,
+    summaryAvailable: !SHOULD_REFRESH_AI_SUMMARY || aiSummary !== null,
     comparison,
     percentile,
     housing,
@@ -441,10 +517,11 @@ async function fetchRegionSnapshot(
 async function fetchSingleRegionSummary(
   aiServerBaseUrl: string,
   regionCode: string,
+  contractType: 'jeonse' | 'monthly' = 'monthly',
 ): Promise<RegionSnapshotJson | null> {
   const body = {
     categories: AI_SUMMARY_CATEGORIES,
-    contract_type: AI_CONTRACT_TYPE,
+    contract_type: contractType,
   };
 
   return fetchPostJson(`${aiServerBaseUrl}/regions/${regionCode}/analysis-summaries`, body);
@@ -471,15 +548,23 @@ function buildAnalysisSnapshot(
           comparison,
           percentile,
           summaryDescriptions[category],
+          getAiCategoryMentionedMetrics(aiSummary, category),
         ),
       ]),
     ),
-    housing: buildHousingAnalysis(feature, housing, summaryDescriptions.housing),
+    housing: buildHousingAnalysis(
+      feature,
+      housing,
+      summaryDescriptions.housing,
+      'monthly',
+      getAiCategoryMentionedMetrics(aiSummary, 'housing'),
+    ),
     demographics: buildDemographicsAnalysis(
       feature,
       percentile,
       population,
       summaryDescriptions.demographics,
+      getAiCategoryMentionedMetrics(aiSummary, 'demographics'),
     ),
   };
 }
@@ -490,6 +575,7 @@ function buildScoreAnalysis(
   comparison: RegionSnapshotJson | null,
   percentile: RegionSnapshotJson | null,
   summaryDescription: string | null,
+  mentionedMetrics: string[],
 ): RegionSnapshotJson {
   const scoreKey = `${category}_score`;
   const categoryPercentile = findPercentileCategory(percentile, category);
@@ -503,11 +589,13 @@ function buildScoreAnalysis(
     sido_name: '서울특별시',
     category,
     data_version:
+      percentile?.calculation_version ??
       categoryPercentile?.feature_version ??
       comparison?.feature_version ??
       feature.data_version ??
       null,
-    score: getComparisonScore(comparison, category, 'region') ?? toNullableNumber(feature[scoreKey]),
+    score:
+      getComparisonScore(comparison, category, 'region') ?? toNullableNumber(feature[scoreKey]),
     percentile: toDisplayPercentile(categoryPercentile),
     comparison: {
       region_average: getComparisonScore(comparison, category, 'region'),
@@ -515,17 +603,22 @@ function buildScoreAnalysis(
       sido_average: getComparisonScore(comparison, category, 'seoul'),
     },
     metrics: findPercentileMetrics(percentile, category).map((metric) => ({
-      name: metric.display_name,
+      metric_key: metric.metric_key,
+      display_name: metric.display_name,
       unit: metric.unit ?? null,
-      value: metric.display_value ?? null,
+      display_value: metric.display_value ?? null,
+      top_percent: metric.top_percent ?? null,
+      percentile_label: metric.percentile_label === '하위' ? 'bottom' : 'top',
+      display_percent: metric.display_percent ?? null,
       percentile: toDisplayPercentile(metric),
       tooltip_key: metric.metric_key,
       description: metric.direction ?? null,
     })),
     summary: {
       description: summaryDescription,
+      mentioned_metrics: mentionedMetrics,
     },
-    rent_by_housing_type: [],
+    housing_cost_by_housing_type: [],
     demographics: null,
   };
 }
@@ -555,24 +648,26 @@ function buildHousingAnalysis(
   feature: RegionSnapshotJson,
   housing: RegionSnapshotJson | null,
   summaryDescription: string | null,
+  contractType: 'jeonse' | 'monthly' = 'monthly',
+  mentionedMetrics: string[] = [],
 ): RegionSnapshotJson {
   const dataPeriodStart = toNullableString(housing?.data_period_start);
   const dataPeriodEnd = toNullableString(housing?.data_period_end);
   const rentByHousingType = [
     {
       housing_type: 'villa',
-      average_monthly_rent: getNestedNumber(housing, ['housing', 'rowhouse', 'value']),
-      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'rowhouse']),
+      average_value: getNestedNumber(housing, ['housing', 'rowhouse', 'value']),
+      seoul_average_value: getNestedNumber(housing, ['seoul_average', 'rowhouse']),
     },
     {
       housing_type: 'officetel',
-      average_monthly_rent: getNestedNumber(housing, ['housing', 'officetel', 'value']),
-      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'officetel']),
+      average_value: getNestedNumber(housing, ['housing', 'officetel', 'value']),
+      seoul_average_value: getNestedNumber(housing, ['seoul_average', 'officetel']),
     },
     {
       housing_type: 'apartment',
-      average_monthly_rent: getNestedNumber(housing, ['housing', 'apartment', 'value']),
-      seoul_average_monthly_rent: getNestedNumber(housing, ['seoul_average', 'apartment']),
+      average_value: getNestedNumber(housing, ['housing', 'apartment', 'value']),
+      seoul_average_value: getNestedNumber(housing, ['seoul_average', 'apartment']),
     },
   ];
 
@@ -582,35 +677,43 @@ function buildHousingAnalysis(
     sido_code: SEOUL_SIDO_CODE,
     sido_name: '서울특별시',
     category: 'housing',
-    data_version: dataPeriodStart && dataPeriodEnd ? `${dataPeriodStart}~${dataPeriodEnd}` : null,
+    data_version:
+      feature.data_version ??
+      (dataPeriodStart && dataPeriodEnd ? `${dataPeriodStart}~${dataPeriodEnd}` : null),
     score: null,
     percentile: null,
     comparison: {
-      region_average: calculateAverageRent(rentByHousingType, 'average_monthly_rent'),
+      region_average: calculateAverageRent(rentByHousingType, 'average_value'),
       sigungu_average: null,
-      sido_average: calculateAverageRent(rentByHousingType, 'seoul_average_monthly_rent'),
+      sido_average: calculateAverageRent(rentByHousingType, 'seoul_average_value'),
     },
     metrics: [
       {
-        name: '연립다세대 평균 월세',
-        unit: '만원',
+        name: `연립다세대 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+        unit: contractType === 'jeonse' ? '억원' : '만원/월',
         value: getNestedNumber(housing, ['housing', 'rowhouse', 'value']),
       },
       {
-        name: '오피스텔 평균 월세',
-        unit: '만원',
+        name: `오피스텔 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+        unit: contractType === 'jeonse' ? '억원' : '만원/월',
         value: getNestedNumber(housing, ['housing', 'officetel', 'value']),
       },
       {
-        name: '아파트 평균 월세',
-        unit: '만원',
+        name: `아파트 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+        unit: contractType === 'jeonse' ? '억원' : '만원/월',
         value: getNestedNumber(housing, ['housing', 'apartment', 'value']),
       },
     ],
     summary: {
       description: summaryDescription,
+      mentioned_metrics: mentionedMetrics,
     },
-    rent_by_housing_type: rentByHousingType,
+    housing_cost: {
+      contract_type: contractType,
+      value: calculateAverageRent(rentByHousingType, 'average_value'),
+      unit: contractType === 'jeonse' ? '억원' : '만원/월',
+    },
+    housing_cost_by_housing_type: rentByHousingType,
     demographics: null,
   };
 }
@@ -620,6 +723,7 @@ function buildDemographicsAnalysis(
   percentile: RegionSnapshotJson | null,
   population: RegionSnapshotJson | null,
   summaryDescription: string | null,
+  mentionedMetrics: string[],
 ): RegionSnapshotJson {
   return {
     region_code: population?.region_code ?? feature.region_code,
@@ -659,8 +763,9 @@ function buildDemographicsAnalysis(
     ],
     summary: {
       description: summaryDescription,
+      mentioned_metrics: mentionedMetrics,
     },
-    rent_by_housing_type: [],
+    housing_cost_by_housing_type: [],
     demographics: {
       age_groups: [],
       total: toNullableNumber(population?.total),
@@ -727,18 +832,45 @@ function getAiCategorySummaryDescription(
   return toNullableString(summary?.summary);
 }
 
+function getAiCategoryMentionedMetrics(
+  aiSummary: RegionSnapshotJson | null,
+  category: string,
+): string[] {
+  const summaryMap = aiSummary?.summaries;
+  const items: unknown[] = Array.isArray(summaryMap) ? (summaryMap as unknown[]) : [];
+  const item: unknown = Array.isArray(summaryMap)
+    ? items.find(
+        (entry) =>
+          entry &&
+          typeof entry === 'object' &&
+          (entry as AiCategorySummary).category_key === category,
+      )
+    : summaryMap && typeof summaryMap === 'object'
+      ? (summaryMap as Record<string, unknown>)[category]
+      : null;
+  if (!item || typeof item !== 'object') return [];
+  const metrics = (item as AiCategorySummary).mentioned_metrics;
+  return Array.isArray(metrics)
+    ? metrics.filter((metric): metric is string => typeof metric === 'string')
+    : [];
+}
+
 function toDisplayPercentile(
   value: PercentileCategorySnapshot | PercentileMetricSnapshot | null,
-): { direction: 'top' | 'bottom'; percent: number } | null {
+): { top_percent: number; percentile_label: 'top' | 'bottom'; display_percent: number } | null {
   if (!value) return null;
-  if (value.display_percent !== null && value.display_percent !== undefined) {
-    return {
-      direction: value.percentile_label === '하위' ? 'bottom' : 'top',
-      percent: value.display_percent,
-    };
-  }
   if (value.top_percent === null || value.top_percent === undefined) return null;
-  return { direction: 'top', percent: value.top_percent };
+  const label = value.percentile_label === '하위' ? 'bottom' : 'top';
+  return {
+    top_percent: value.top_percent,
+    percentile_label: label,
+    display_percent:
+      value.display_percent ??
+      Math.max(
+        1,
+        Math.min(50, Math.round(label === 'bottom' ? 100 - value.top_percent : value.top_percent)),
+      ),
+  };
 }
 
 function getExistingSummaryDescription(
@@ -803,7 +935,7 @@ function calculateAverageRent(rentByHousingType: RegionSnapshotJson[], key: stri
 
   const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
 
-  return Math.round(averageRent * 10) / 10;
+  return Math.round(averageRent * 100) / 100;
 }
 
 async function fetchJson(url: string): Promise<RegionSnapshotJson | null> {

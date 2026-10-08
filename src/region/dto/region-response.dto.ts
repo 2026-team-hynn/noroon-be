@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { ContractType, HousingCost } from '../../common/housing-contract';
+import { HousingCostDto } from '../../common/housing-cost.dto';
 
 export class RegionListItemResponseDto {
   @ApiProperty({
@@ -149,12 +151,8 @@ export class SearchRegionItemResponseDto {
   })
   center_lng: number | null;
 
-  @ApiPropertyOptional({
-    example: 56,
-    description: '평균 월세(만원)',
-    nullable: true,
-  })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiPropertyOptional({
     example: 2.4,
@@ -216,6 +214,9 @@ export class SearchRegionsResponseDto {
     description: '검색어',
   })
   keyword: string;
+
+  @ApiProperty({ enum: ['jeonse', 'monthly'] })
+  contract_type: ContractType;
 
   @ApiProperty({
     example: 2,
@@ -339,10 +340,13 @@ export class RegionDetailRankPercentileResponseDto {
     description: '상위/하위 방향',
     enum: ['top', 'bottom'],
   })
-  direction: 'top' | 'bottom';
+  percentile_label: 'top' | 'bottom';
 
   @ApiProperty({ example: 28, description: '상위/하위 퍼센트' })
-  percent: number;
+  display_percent: number;
+
+  @ApiProperty({ example: 28.14 })
+  top_percent: number;
 }
 
 export class RegionDetailCommuteResponseDto {
@@ -378,17 +382,17 @@ export class RegionDetailRentByHousingTypeResponseDto {
 
   @ApiPropertyOptional({
     example: 41,
-    description: '해당 지역 평균 월세(만원)',
+    description: '해당 지역의 계약 유형별 평균 거주비',
     nullable: true,
   })
-  average_monthly_rent: number | null;
+  average_value: number | null;
 
   @ApiPropertyOptional({
     example: 48,
-    description: '서울시 평균 월세(만원)',
+    description: '서울시의 계약 유형별 평균 거주비',
     nullable: true,
   })
-  seoul_average_monthly_rent: number | null;
+  seoul_average_value: number | null;
 }
 
 export class RegionDetailStationResponseDto {
@@ -430,12 +434,8 @@ export class RegionDetailSimilarRegionResponseDto {
   @ApiPropertyOptional({ example: 80, description: '종합 점수', nullable: true })
   score: number | null;
 
-  @ApiPropertyOptional({
-    example: 52,
-    description: '평균 월세(만원)',
-    nullable: true,
-  })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiPropertyOptional({
     example: 40,
@@ -459,10 +459,10 @@ export class RegionDetailSimilarGroupsResponseDto {
   score: RegionDetailSimilarRegionResponseDto[];
 
   @ApiProperty({
-    description: '월세 기준 유사 지역',
+    description: '선택한 계약 유형의 거주비 기준 유사 지역',
     type: [RegionDetailSimilarRegionResponseDto],
   })
-  rent: RegionDetailSimilarRegionResponseDto[];
+  housing_cost: RegionDetailSimilarRegionResponseDto[];
 
   @ApiProperty({
     description: '교통 기준 유사 지역',
@@ -529,12 +529,8 @@ export class RegionDetailResponseDto {
   })
   rank_percentile: RegionDetailRankPercentileResponseDto | null;
 
-  @ApiPropertyOptional({
-    example: 48,
-    description: '평균 월세(만원)',
-    nullable: true,
-  })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiProperty({
     description: '온보딩 기준 역까지 예상 소요시간',
@@ -556,10 +552,10 @@ export class RegionDetailResponseDto {
   top_features: string[];
 
   @ApiProperty({
-    description: '주거 유형별 평균 월세',
+    description: '선택한 계약 유형의 주택 유형별 평균 거주비',
     type: [RegionDetailRentByHousingTypeResponseDto],
   })
-  rent_by_housing_type: RegionDetailRentByHousingTypeResponseDto[];
+  housing_cost_by_housing_type: RegionDetailRentByHousingTypeResponseDto[];
 
   @ApiProperty({
     description: '근처 지하철역 목록',
@@ -580,10 +576,13 @@ export class RegionAnalysisPercentileResponseDto {
     description: '상위/하위 방향',
     enum: ['top', 'bottom'],
   })
-  direction: 'top' | 'bottom';
+  percentile_label: 'top' | 'bottom';
 
   @ApiProperty({ example: 26, description: '상위/하위 퍼센트' })
-  percent: number;
+  display_percent: number;
+
+  @ApiProperty({ example: 2.57 })
+  top_percent: number;
 }
 
 export class RegionAnalysisComparisonResponseDto {
@@ -611,7 +610,10 @@ export class RegionAnalysisComparisonResponseDto {
 
 export class RegionAnalysisMetricResponseDto {
   @ApiProperty({ example: '소음 민원 건수', description: '지표명' })
-  name: string;
+  display_name: string;
+
+  @ApiProperty({ example: 'subway_accessibility_score' })
+  metric_key: string;
 
   @ApiPropertyOptional({
     example: '건/년',
@@ -625,7 +627,16 @@ export class RegionAnalysisMetricResponseDto {
     description: '지표 값',
     nullable: true,
   })
-  value: number | string | null;
+  display_value: number | string | null;
+
+  @ApiPropertyOptional({ type: Number, nullable: true })
+  top_percent: number | null;
+
+  @ApiPropertyOptional({ enum: ['top', 'bottom'], nullable: true })
+  percentile_label: 'top' | 'bottom' | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  display_percent: number | null;
 
   @ApiPropertyOptional({
     description: '지표 상위/하위 퍼센트',
@@ -657,6 +668,9 @@ export class RegionAnalysisSummaryResponseDto {
     nullable: true,
   })
   description: string | null;
+
+  @ApiProperty({ type: [String] })
+  mentioned_metrics: string[];
 }
 
 export class RegionAnalysisDemographicItemResponseDto {
@@ -738,17 +752,17 @@ export class RegionAnalysisRentByHousingTypeResponseDto {
 
   @ApiPropertyOptional({
     example: 41,
-    description: '해당 지역 평균 월세(만원)',
+    description: '해당 지역의 계약 유형별 평균 거주비',
     nullable: true,
   })
-  average_monthly_rent: number | null;
+  average_value: number | null;
 
   @ApiPropertyOptional({
     example: 48,
-    description: '서울시 평균 월세(만원)',
+    description: '서울시의 계약 유형별 평균 거주비',
     nullable: true,
   })
-  seoul_average_monthly_rent: number | null;
+  seoul_average_value: number | null;
 }
 
 export class RegionAnalysisResponseDto {
@@ -825,10 +839,13 @@ export class RegionAnalysisResponseDto {
   summary: RegionAnalysisSummaryResponseDto;
 
   @ApiProperty({
-    description: '주거 유형별 평균 월세. category가 housing일 때 사용합니다.',
+    description: '선택한 계약 유형의 주택 유형별 거주비. housing 카테고리에서 사용합니다.',
     type: [RegionAnalysisRentByHousingTypeResponseDto],
   })
-  rent_by_housing_type: RegionAnalysisRentByHousingTypeResponseDto[];
+  housing_cost_by_housing_type: RegionAnalysisRentByHousingTypeResponseDto[];
+
+  @ApiPropertyOptional({ type: HousingCostDto, nullable: true })
+  housing_cost: HousingCost | null;
 
   @ApiPropertyOptional({
     description: '인구특성 비율 데이터. category가 demographics일 때 사용합니다.',

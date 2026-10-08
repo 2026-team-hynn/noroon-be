@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
+import { averageHousingValue, selectContractSnapshot } from '../common/contract-snapshot';
+import { ContractType, housingCost, resolveContractType } from '../common/housing-contract';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
@@ -55,6 +58,8 @@ export class RankingsService {
 
     @InjectRepository(StationRegionMapping)
     private readonly stationRegionMappingRepository: Repository<StationRegionMapping>,
+    @InjectRepository(RegionSnapshot)
+    private readonly snapshotRepository: Repository<RegionSnapshot>,
   ) {}
 
   async findRankings(query: RankingsQueryDto): Promise<RankingsResponseDto> {
@@ -69,6 +74,10 @@ export class RankingsService {
     if (query.session_id) {
       await this.assertSessionExists(query.session_id);
     }
+    const onboarding = query.session_id
+      ? await this.onboardingRepository.findOne({ where: { sessionId: query.session_id } })
+      : null;
+    const contractType = resolveContractType(onboarding?.contractType, query.contract_type);
 
     const [targetStation, subwayLineContext, rows] = await Promise.all([
       this.findTargetStation(query.session_id),
@@ -78,6 +87,12 @@ export class RankingsService {
     const subwayRegionCodeSet = subwayLineContext.filterRegionCodes
       ? new Set(subwayLineContext.filterRegionCodes)
       : null;
+    const snapshots = rows.length
+      ? await this.snapshotRepository.find({
+          where: { regionCode: In(rows.map((row) => row.region_code)) },
+        })
+      : [];
+    const snapshotMap = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
     const rankings = rows
       .filter((row) => !subwayRegionCodeSet || subwayRegionCodeSet.has(row.region_code))
       .map((row) =>
@@ -88,6 +103,8 @@ export class RankingsService {
           query,
           subwayLineContext.linesByRegionCode.get(row.region_code) ?? [],
           subwayLineContext.filterLine,
+          contractType,
+          snapshotMap.get(row.region_code) ?? null,
         ),
       )
       .sort((a, b) => this.compareRankingItems(a, b, sort))
@@ -100,6 +117,7 @@ export class RankingsService {
 
     return {
       category,
+      contract_type: contractType,
       keyword: query.keyword?.trim() || null,
       page,
       size,
@@ -111,7 +129,7 @@ export class RankingsService {
         sigungu_name: item.sigungu_name,
         sigungu_code: item.sigungu_code,
         score: item.score,
-        average_monthly_rent: item.average_monthly_rent,
+        housing_cost: item.housing_cost,
         commute_minutes: item.commute_minutes,
         scores: item.scores,
         matched_subway_lines: item.matched_subway_lines,
@@ -133,7 +151,7 @@ export class RankingsService {
   }
 
   private validateSort(sort: string): asserts sort is RankingSort {
-    const sorts = ['overall', 'rent', 'commute', 'current_location'];
+    const sorts = ['overall', 'housing_cost', 'commute', 'current_location'];
 
     if (!sorts.includes(sort)) {
       throw new BadRequestException({
@@ -236,6 +254,8 @@ export class RankingsService {
     query: RankingsQueryDto,
     subwayLines: string[],
     filterLine: string | null,
+    contractType: ContractType,
+    snapshot: RegionSnapshot | null,
   ): RankingItemResponseDto & { distance_km: number | null } {
     const scores = {
       traffic: this.toFrontendScore(row.traffic_score),
@@ -251,7 +271,10 @@ export class RankingsService {
       sigungu_name: row.sigungu_name,
       sigungu_code: row.sigungu_code,
       score: this.getCategoryScore(row, category),
-      average_monthly_rent: null,
+      housing_cost: housingCost(
+        contractType,
+        averageHousingValue(selectContractSnapshot(snapshot?.housingSnapshot, contractType)),
+      ),
       commute_minutes: this.calculateCommuteMinutes(row, targetStation),
       scores,
       matched_subway_lines: filterLine ? subwayLines.filter((line) => line === filterLine) : [],
@@ -281,8 +304,8 @@ export class RankingsService {
     b: RankingItemResponseDto & { distance_km: number | null },
     sort: RankingSort,
   ): number {
-    if (sort === 'rent') {
-      return this.compareNullableNumbers(a.average_monthly_rent, b.average_monthly_rent);
+    if (sort === 'housing_cost') {
+      return this.compareNullableNumbers(a.housing_cost.value, b.housing_cost.value);
     }
 
     if (sort === 'commute') {

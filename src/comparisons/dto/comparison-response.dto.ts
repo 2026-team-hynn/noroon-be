@@ -1,4 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
+import type { ContractType, HousingCost } from '../../common/housing-contract';
+import { HousingCostDto } from '../../common/housing-cost.dto';
 
 export class CreateComparisonResponseDto {
   @ApiProperty({
@@ -26,8 +28,8 @@ export class ComparisonRentByHousingTypeResponseDto {
   @ApiProperty({ example: 'villa', description: '주거 유형' })
   housing_type: string;
 
-  @ApiProperty({ example: 48, nullable: true, description: '평균 월세(만원)' })
-  average_monthly_rent: number | null;
+  @ApiProperty({ example: 3.2, nullable: true, description: '선택한 계약 유형의 평균 거주비' })
+  average_value: number | null;
 }
 
 export class ComparisonNearbyStationResponseDto {
@@ -54,8 +56,8 @@ export class ComparisonRegionResponseDto {
   @ApiProperty({ example: 82, description: '종합 점수' })
   score: number;
 
-  @ApiProperty({ example: 48, nullable: true, description: '평균 월세(만원)' })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiProperty({ example: 52, nullable: true, description: '기준 역까지 예상 소요시간(분)' })
   commute_minutes: number | null;
@@ -65,9 +67,9 @@ export class ComparisonRegionResponseDto {
 
   @ApiProperty({
     type: [ComparisonRentByHousingTypeResponseDto],
-    description: '주거 유형별 평균 월세',
+    description: '선택한 계약 유형의 주택 유형별 평균 거주비',
   })
-  rent_by_housing_type: ComparisonRentByHousingTypeResponseDto[];
+  housing_cost_by_housing_type: ComparisonRentByHousingTypeResponseDto[];
 
   @ApiProperty({ type: [ComparisonNearbyStationResponseDto], description: '근처 지하철역 목록' })
   nearby_stations: ComparisonNearbyStationResponseDto[];
@@ -93,6 +95,9 @@ export class ComparisonResultResponseDto {
     description: '비교 결과 ID',
   })
   comparison_id: string;
+
+  @ApiProperty({ enum: ['jeonse', 'monthly'] })
+  contract_type: ContractType;
 
   @ApiProperty({ type: [ComparisonRegionResponseDto], description: '비교 지역 목록' })
   regions: ComparisonRegionResponseDto[];

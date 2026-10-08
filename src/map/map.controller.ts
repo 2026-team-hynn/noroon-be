@@ -74,7 +74,10 @@ export class MapController {
   })
   @ApiNotFoundResponse({
     description: '시군구 경계 정보 없음',
-    schema: errorResponseSchema('SIGUNGU_BOUNDARY_NOT_FOUND', '시군구 경계 정보를 찾을 수 없습니다.'),
+    schema: errorResponseSchema(
+      'SIGUNGU_BOUNDARY_NOT_FOUND',
+      '시군구 경계 정보를 찾을 수 없습니다.',
+    ),
   })
   findSigunguBoundaries(
     @Query() query: MapSigunguBoundariesQueryDto,
@@ -94,7 +97,10 @@ export class MapController {
   })
   @ApiNotFoundResponse({
     description: '시군구 경계 정보 없음',
-    schema: errorResponseSchema('SIGUNGU_BOUNDARY_NOT_FOUND', '시군구 경계 정보를 찾을 수 없습니다.'),
+    schema: errorResponseSchema(
+      'SIGUNGU_BOUNDARY_NOT_FOUND',
+      '시군구 경계 정보를 찾을 수 없습니다.',
+    ),
   })
   findSigunguBoundary(
     @Param('sigungu_code') sigunguCode: string,

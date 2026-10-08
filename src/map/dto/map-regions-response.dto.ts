@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { ContractType, HousingCost } from '../../common/housing-contract';
+import { HousingCostDto } from '../../common/housing-cost.dto';
 
 export class MapRegionItemResponseDto {
   @ApiProperty({
@@ -59,12 +61,8 @@ export class MapRegionItemResponseDto {
   })
   score: number | null;
 
-  @ApiPropertyOptional({
-    example: 56,
-    description: '평균 월세(만원)',
-    nullable: true,
-  })
-  average_monthly_rent: number | null;
+  @ApiProperty({ type: HousingCostDto, description: '선택한 계약 유형의 평균 거주비' })
+  housing_cost: HousingCost;
 
   @ApiPropertyOptional({
     example: 100,
@@ -81,6 +79,8 @@ export class MapRegionItemResponseDto {
 }
 
 export class MapRegionsResponseDto {
+  @ApiProperty({ enum: ['jeonse', 'monthly'] })
+  contract_type: ContractType;
   @ApiProperty({
     description: '지도 화면 지역 목록',
     type: [MapRegionItemResponseDto],

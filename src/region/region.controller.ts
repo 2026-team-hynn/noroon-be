@@ -175,6 +175,10 @@ export class RegionController {
     @Param() param: RegionCodePathDto,
     @Query() query: RegionDetailQueryDto,
   ): Promise<RegionDetailResponseDto> {
-    return this.regionService.findRegionDetail(param.region_code, query.session_id);
+    return this.regionService.findRegionDetail(
+      param.region_code,
+      query.session_id,
+      query.contract_type,
+    );
   }
 }

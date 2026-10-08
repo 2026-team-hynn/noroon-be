@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
 import type { GeoJsonGeometry } from '../../region/entities/region-boundary.entity';
 
 class SigunguGeoJsonGeometryDto {

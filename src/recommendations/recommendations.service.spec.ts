@@ -71,6 +71,8 @@ describe('RecommendationsService', () => {
     sessionRepository.exists.mockResolvedValue(true);
     onboardingRepository.findOne.mockResolvedValue({
       sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      contractType: 'monthly',
+      housingBudget: 1000,
       targetStationId: 'station_222',
     } as Onboarding);
     stationRepository.findOne.mockResolvedValue({
@@ -203,6 +205,8 @@ describe('RecommendationsService', () => {
     sessionRepository.exists.mockResolvedValue(true);
     onboardingRepository.findOne.mockResolvedValue({
       sessionId: '550e8400-e29b-41d4-a716-446655440000',
+      contractType: 'monthly',
+      housingBudget: 1000,
       targetStationId: null,
       targetStationName: null,
       maxCommuteMinutes: null,
@@ -247,6 +251,7 @@ describe('RecommendationsService', () => {
   it('finds cached recommendation result', async () => {
     const payload = {
       request_id: '550e8400-e29b-41d4-a716-446655440001',
+      contract_type: 'monthly',
       session_id: '550e8400-e29b-41d4-a716-446655440000',
       persona_type: '가장 영리한 길목을 찾는 여우',
       persona_title: '가장 영리한 길목을 찾는',
@@ -266,7 +271,10 @@ describe('RecommendationsService', () => {
 
   it('creates recommendation results from snapshot features when summary data is empty', async () => {
     sessionRepository.exists.mockResolvedValue(true);
-    onboardingRepository.findOne.mockResolvedValue(null);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: 1000,
+    } as Onboarding);
     regionSummaryRepository.find.mockResolvedValue([]);
     regionSnapshotRepository.find.mockResolvedValue([
       createSnapshot({
@@ -332,9 +340,8 @@ describe('RecommendationsService', () => {
     sessionRepository.exists.mockResolvedValue(true);
     onboardingRepository.findOne.mockResolvedValue({
       sessionId: '550e8400-e29b-41d4-a716-446655440000',
-      depositBudget: 5000,
-      monthlyBudget: 80,
-      residencePeriodMonths: 24,
+      contractType: 'monthly',
+      housingBudget: 300,
       targetStationId: 'station_222',
       maxCommuteMinutes: 20,
     } as Onboarding);
@@ -395,7 +402,7 @@ describe('RecommendationsService', () => {
     expect(response.recommendations).toEqual([
       expect.objectContaining({
         region_code: '1111010200',
-        average_monthly_rent: 250,
+        housing_cost: { contract_type: 'monthly', value: 250, unit: '만원/월' },
         commute_minutes: 12,
       }),
     ]);
@@ -414,7 +421,10 @@ describe('RecommendationsService', () => {
 
   it('throws RECOMMENDATION_FAILED when there are no recommendable regions', async () => {
     sessionRepository.exists.mockResolvedValue(true);
-    onboardingRepository.findOne.mockResolvedValue(null);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: 1000,
+    } as Onboarding);
     regionSummaryRepository.find.mockResolvedValue([]);
 
     await expect(

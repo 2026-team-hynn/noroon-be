@@ -3,6 +3,9 @@ import { RegionBoundary } from '../region/entities/region-boundary.entity';
 import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { SigunguBoundary } from './entities/sigungu-boundary.entity';
 import { MapService } from './map.service';
+import { RegionSnapshot } from '../region/entities/region-snapshot.entity';
+import { Onboarding } from '../onboarding/entities/onboarding.entity';
+import { Session } from '../sessions/entities/session.entity';
 
 type MockQueryBuilder = {
   innerJoin: jest.Mock;
@@ -21,7 +24,9 @@ describe('MapService', () => {
   let service: MapService;
   let regionMappingRepository: jest.Mocked<Pick<Repository<RegionMapping>, 'createQueryBuilder'>>;
   let regionBoundaryRepository: jest.Mocked<Pick<Repository<RegionBoundary>, 'createQueryBuilder'>>;
-  let sigunguBoundaryRepository: jest.Mocked<Pick<Repository<SigunguBoundary>, 'createQueryBuilder'>>;
+  let sigunguBoundaryRepository: jest.Mocked<
+    Pick<Repository<SigunguBoundary>, 'createQueryBuilder'>
+  >;
   let queryBuilder: MockQueryBuilder;
 
   beforeEach(() => {
@@ -51,6 +56,9 @@ describe('MapService', () => {
       regionMappingRepository as unknown as Repository<RegionMapping>,
       regionBoundaryRepository as unknown as Repository<RegionBoundary>,
       sigunguBoundaryRepository as unknown as Repository<SigunguBoundary>,
+      { find: jest.fn().mockResolvedValue([]) } as unknown as Repository<RegionSnapshot>,
+      { findOne: jest.fn().mockResolvedValue(null) } as unknown as Repository<Onboarding>,
+      { exists: jest.fn().mockResolvedValue(true) } as unknown as Repository<Session>,
     );
   });
 
@@ -70,6 +78,7 @@ describe('MapService', () => {
     ]);
 
     await expect(service.findMapRegions({ keyword: '수유' })).resolves.toEqual({
+      contract_type: 'monthly',
       regions: [
         {
           region_code: '1130510100',
@@ -81,7 +90,7 @@ describe('MapService', () => {
           center_lat: 37.6389,
           center_lng: 127.0255,
           score: 82.5,
-          average_monthly_rent: null,
+          housing_cost: { contract_type: 'monthly', value: null, unit: '만원/월' },
           commute_minutes: null,
           is_compared: false,
         },

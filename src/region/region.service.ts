@@ -41,6 +41,8 @@ import { RegionMapping } from './entities/region-mapping.entity';
 import { RegionSearchClickLog } from './entities/region-search-click-log.entity';
 import { RegionSnapshot } from './entities/region-snapshot.entity';
 import { RegionSummary } from './entities/region-summary.entity';
+import { ContractType, housingCost, resolveContractType } from '../common/housing-contract';
+import { selectContractSnapshot } from '../common/contract-snapshot';
 
 interface RegionListRaw {
   region_code: string;
@@ -212,8 +214,11 @@ interface AiAnalysisResponse {
   data_version?: string | null;
   score?: number | null;
   percentile?: {
-    direction: 'top' | 'bottom';
-    percent: number;
+    top_percent?: number;
+    percentile_label?: 'top' | 'bottom';
+    display_percent?: number;
+    direction?: 'top' | 'bottom';
+    percent?: number;
   } | null;
   comparison?: {
     region_average?: number | null;
@@ -221,20 +226,30 @@ interface AiAnalysisResponse {
     sido_average?: number | null;
   };
   metrics?: {
-    name: string;
+    name?: string;
+    metric_key?: string;
+    display_name?: string;
+    display_value?: number | string | null;
+    top_percent?: number | null;
+    percentile_label?: 'top' | 'bottom' | null;
+    display_percent?: number | null;
     unit?: string | null;
     value?: number | string | null;
     percentile?: {
-      direction: 'top' | 'bottom';
-      percent: number;
+      top_percent?: number;
+      percentile_label?: 'top' | 'bottom';
+      display_percent?: number;
+      direction?: 'top' | 'bottom';
+      percent?: number;
     } | null;
     tooltip_key?: string | null;
     description?: string | null;
   }[];
   summary?: {
     description?: string | null;
+    mentioned_metrics?: string[];
   };
-  rent_by_housing_type?: RegionAnalysisResponseDto['rent_by_housing_type'];
+  housing_cost_by_housing_type?: RegionAnalysisResponseDto['housing_cost_by_housing_type'];
   demographics?: RegionAnalysisResponseDto['demographics'];
 }
 
@@ -322,19 +337,24 @@ export class RegionService {
     return this.regionRepository.find({ relations: ['mappings'] });
   }
 
-  async findRegionDetail(regionCode: string, sessionId?: string): Promise<RegionDetailResponseDto> {
+  async findRegionDetail(
+    regionCode: string,
+    sessionId?: string,
+    requestedContractType?: string,
+  ): Promise<RegionDetailResponseDto> {
     if (sessionId) {
       await this.assertSessionExists(sessionId);
     }
 
+    const contractType = await this.contractFor(sessionId, requestedContractType);
     const region = await this.findRegionOrThrow(regionCode);
     const summary = await this.regionSummaryRepository.findOne({
       where: { regionCode },
     });
     const [feature, similarRecommendations, housingVisualization] = await Promise.all([
       this.findAiFeature(regionCode),
-      this.findAiRegionRecommendations(regionCode),
-      this.findAiHousingVisualization(regionCode),
+      this.findAiRegionRecommendations(regionCode, contractType),
+      this.findAiHousingVisualization(regionCode, contractType),
     ]);
     const nearbyStations = await this.findNearbyStations(region);
     const targetStation = await this.findTargetStation(sessionId);
@@ -362,8 +382,10 @@ export class RegionService {
       data_version:
         feature?.data_version ?? feature?.feature_version ?? summary?.featureVersion ?? null,
       score: scores.base_score,
-      rank_percentile: this.toRankPercentile(feature?.base_score_percentile),
-      average_monthly_rent: this.calculateAverageMonthlyRent(rentByHousingType),
+      rank_percentile:
+        this.toRankPercentile(feature?.base_score_percentile) ??
+        (await this.findBaseScorePercentile(summary)),
+      housing_cost: housingCost(contractType, this.calculateAverageMonthlyRent(rentByHousingType)),
       commute: {
         target_station_id: targetStation?.stationId ?? null,
         target_station_name: targetStation?.stationName ?? null,
@@ -375,9 +397,13 @@ export class RegionService {
       },
       scores,
       top_features: this.findTopFeatures(scores),
-      rent_by_housing_type: rentByHousingType,
+      housing_cost_by_housing_type: rentByHousingType,
       nearby_stations: nearbyStations,
-      similar_regions: await this.toSimilarGroups(similarRecommendations, targetStation),
+      similar_regions: await this.toSimilarGroups(
+        similarRecommendations,
+        targetStation,
+        contractType,
+      ),
     };
   }
 
@@ -386,14 +412,15 @@ export class RegionService {
     query: RegionAnalysisQueryDto,
   ): Promise<RegionAnalysisResponseDto> {
     const category = this.normalizeAnalysisCategory(query.category);
+    const contractType = await this.contractFor(query.session_id, query.contract_type);
     const region = await this.findRegionOrThrow(regionCode);
     const summary = await this.regionSummaryRepository.findOne({
       where: { regionCode },
     });
-    const aiAnalysis = await this.findAiAnalysis(regionCode, category);
+    const aiAnalysis = await this.findAiAnalysis(regionCode, category, contractType);
 
     if (aiAnalysis) {
-      return this.toRegionAnalysisResponseDto(region, aiAnalysis);
+      return this.toRegionAnalysisResponseDto(region, aiAnalysis, contractType);
     }
 
     const score = this.findSummaryCategoryScore(summary, category);
@@ -417,8 +444,10 @@ export class RegionService {
       metrics: [],
       summary: {
         description: this.buildFallbackAnalysisSummary(region.regionName, category, score),
+        mentioned_metrics: [],
       },
-      rent_by_housing_type: this.defaultAnalysisRentByHousingType(category),
+      housing_cost: category === 'housing' ? housingCost(contractType, null) : null,
+      housing_cost_by_housing_type: this.defaultAnalysisRentByHousingType(category),
       demographics: category === 'demographics' ? this.emptyDemographics() : null,
     };
   }
@@ -493,6 +522,7 @@ export class RegionService {
       });
     }
 
+    const contractType = await this.contractFor(query.session_id, query.contract_type);
     const sort = query.sort ?? 'relevance';
     this.validateSearchSort(sort, query);
 
@@ -540,12 +570,18 @@ export class RegionService {
       .orderBy('region.region_name', 'ASC')
       .getRawMany<SearchRegionRaw>();
     const targetStation = await this.findTargetStation(query.session_id);
+    const snapshots = await this.regionSnapshotRepository.find({
+      where: { regionCode: In(rows.map((row) => row.region_code)) },
+    });
+    const snapshotMap = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
     const regions = rows.map((row) =>
       this.toSearchRegionItemResponseDto(
         row,
         stationMatches.get(row.region_code) ?? [],
         query,
         targetStation,
+        contractType,
+        snapshotMap.get(row.region_code) ?? null,
       ),
     );
     const sortedRegions = this.sortSearchRegions(regions, sort);
@@ -553,6 +589,7 @@ export class RegionService {
 
     return {
       keyword,
+      contract_type: contractType,
       total_count: sortedRegions.length,
       sort,
       regions: pagedRegions,
@@ -724,6 +761,8 @@ export class RegionService {
     matchedStations: MatchedStationResponseDto[],
     query: SearchRegionsQueryDto,
     targetStation: Station | null,
+    contractType: ContractType,
+    snapshot: RegionSnapshot | null,
   ): SearchRegionItemResponseDto {
     const centerLat = row.center_lat === null ? null : Number(row.center_lat);
     const centerLng = row.center_lng === null ? null : Number(row.center_lng);
@@ -735,7 +774,7 @@ export class RegionService {
       short_summary: row.short_summary,
       center_lat: centerLat,
       center_lng: centerLng,
-      average_monthly_rent: null,
+      housing_cost: housingCost(contractType, this.averageHousingSnapshot(snapshot, contractType)),
       distance_km: this.calculateDistanceKm(query.lat, query.lng, centerLat, centerLng),
       target_station_distance_km: this.calculateDistanceKm(
         targetStation?.lat === null ? undefined : Number(targetStation?.lat),
@@ -859,6 +898,12 @@ export class RegionService {
     if (sort === 'distance') {
       return sortedRegions.sort((a, b) =>
         this.compareNullableNumbers(a.distance_km, b.distance_km),
+      );
+    }
+
+    if (sort === 'housing_cost') {
+      return sortedRegions.sort((a, b) =>
+        this.compareNullableNumbers(a.housing_cost.value, b.housing_cost.value),
       );
     }
 
@@ -1030,8 +1075,41 @@ export class RegionService {
     }
 
     return {
-      direction: percentile.direction,
-      percent: this.toFrontendScore(percentile.percent),
+      top_percent: percentile.percent,
+      percentile_label: percentile.direction,
+      display_percent: Math.max(
+        1,
+        Math.min(
+          50,
+          Math.round(
+            percentile.direction === 'bottom' ? 100 - percentile.percent : percentile.percent,
+          ),
+        ),
+      ),
+    };
+  }
+
+  private async findBaseScorePercentile(
+    summary: RegionSummary | null,
+  ): Promise<RegionDetailResponseDto['rank_percentile']> {
+    if (summary?.baseScore === null || summary?.baseScore === undefined) return null;
+    const peers = await this.regionSummaryRepository.find({
+      select: ['baseScore'],
+      where: { featureVersion: summary.featureVersion },
+    });
+    const scores = peers
+      .map((peer) => Number(peer.baseScore))
+      .filter((score) => Number.isFinite(score));
+    if (scores.length === 0) return null;
+    const rank = scores.filter((score) => score > Number(summary.baseScore)).length + 1;
+    const topPercent = Math.round((rank * 10000) / scores.length) / 100;
+    const label = topPercent <= 50 ? 'top' : 'bottom';
+    const display =
+      label === 'top' ? topPercent : ((scores.length - rank + 1) * 100) / scores.length;
+    return {
+      top_percent: topPercent,
+      percentile_label: label,
+      display_percent: Math.max(1, Math.min(50, Math.round(display))),
     };
   }
 
@@ -1046,24 +1124,38 @@ export class RegionService {
   private async toSimilarGroups(
     recommendations: AiRegionRecommendationsResponse | null,
     targetStation: Station | null,
+    contractType: ContractType,
   ): Promise<RegionDetailResponseDto['similar_regions']> {
     if (!recommendations) {
       return {
         score: [],
-        rent: [],
+        housing_cost: [],
         traffic: [],
       };
     }
 
-    const [score, rent, traffic] = await Promise.all([
-      this.toSimilarRegionItems(recommendations.recommendations.score ?? [], targetStation),
-      this.toSimilarRegionItems(recommendations.recommendations.housing ?? [], targetStation, true),
-      this.toSimilarRegionItems(recommendations.recommendations.commute_bus ?? [], targetStation),
+    const [score, housing, traffic] = await Promise.all([
+      this.toSimilarRegionItems(
+        recommendations.recommendations.score ?? [],
+        targetStation,
+        contractType,
+      ),
+      this.toSimilarRegionItems(
+        recommendations.recommendations.housing ?? [],
+        targetStation,
+        contractType,
+        true,
+      ),
+      this.toSimilarRegionItems(
+        recommendations.recommendations.commute_bus ?? [],
+        targetStation,
+        contractType,
+      ),
     ]);
 
     return {
       score,
-      rent,
+      housing_cost: housing,
       traffic,
     };
   }
@@ -1071,6 +1163,7 @@ export class RegionService {
   private async toSimilarRegionItems(
     items: AiRegionRecommendationItem[],
     targetStation: Station | null,
+    contractType: ContractType,
     useComparisonValueAsRent = false,
   ): Promise<RegionDetailResponseDto['similar_regions']['score']> {
     return Promise.all(
@@ -1097,7 +1190,10 @@ export class RegionService {
           score: this.toNullableFrontendScore(
             item.base_score ?? feature?.base_score ?? summary?.baseScore,
           ),
-          average_monthly_rent: useComparisonValueAsRent ? (item.comparison_value ?? null) : null,
+          housing_cost: housingCost(
+            contractType,
+            useComparisonValueAsRent ? (item.comparison_value ?? null) : null,
+          ),
           commute_minutes: region ? this.calculateCommuteMinutes(region, targetStation) : null,
           scores: {
             traffic: this.toFrontendScore(feature?.traffic_score ?? summary?.trafficScore ?? 0),
@@ -1136,6 +1232,7 @@ export class RegionService {
   private toRegionAnalysisResponseDto(
     region: Region,
     analysis: AiAnalysisResponse,
+    contractType: ContractType,
   ): RegionAnalysisResponseDto {
     const category = this.normalizeAnalysisCategory(analysis.category as RegionAnalysisCategory);
     const score = category === 'demographics' ? null : this.toNullableFrontendScore(analysis.score);
@@ -1152,14 +1249,34 @@ export class RegionService {
       score,
       percentile: this.toAnalysisPercentile(analysis.percentile),
       comparison: {
-        region_average: this.toNullableFrontendScore(analysis.comparison?.region_average),
-        sigungu_average: this.toNullableFrontendScore(analysis.comparison?.sigungu_average),
-        sido_average: this.toNullableFrontendScore(analysis.comparison?.sido_average),
+        region_average:
+          category === 'housing'
+            ? this.toNullableNumber(analysis.comparison?.region_average ?? null)
+            : this.toNullableFrontendScore(analysis.comparison?.region_average),
+        sigungu_average:
+          category === 'housing'
+            ? this.toNullableNumber(analysis.comparison?.sigungu_average ?? null)
+            : this.toNullableFrontendScore(analysis.comparison?.sigungu_average),
+        sido_average:
+          category === 'housing'
+            ? this.toNullableNumber(analysis.comparison?.sido_average ?? null)
+            : this.toNullableFrontendScore(analysis.comparison?.sido_average),
       },
       metrics: (analysis.metrics ?? []).map((metric) => ({
-        name: metric.name,
+        metric_key: metric.metric_key ?? metric.tooltip_key ?? metric.name ?? 'unknown',
+        display_name: metric.display_name ?? metric.name ?? metric.metric_key ?? '알 수 없음',
         unit: metric.unit ?? null,
-        value: metric.value ?? null,
+        display_value: metric.display_value ?? metric.value ?? null,
+        top_percent:
+          metric.top_percent ?? this.toAnalysisPercentile(metric.percentile)?.top_percent ?? null,
+        percentile_label:
+          metric.percentile_label ??
+          this.toAnalysisPercentile(metric.percentile)?.percentile_label ??
+          null,
+        display_percent:
+          metric.display_percent ??
+          this.toAnalysisPercentile(metric.percentile)?.display_percent ??
+          null,
         percentile: this.toAnalysisPercentile(metric.percentile),
         tooltip_key: metric.tooltip_key ?? null,
         description: metric.description ?? null,
@@ -1168,10 +1285,16 @@ export class RegionService {
         description:
           analysis.summary?.description ??
           this.buildFallbackAnalysisSummary(region.regionName, category, score),
+        mentioned_metrics: analysis.summary?.mentioned_metrics ?? [],
       },
-      rent_by_housing_type:
+      housing_cost:
         category === 'housing'
-          ? (analysis.rent_by_housing_type ?? this.defaultAnalysisRentByHousingType(category))
+          ? housingCost(contractType, analysis.comparison?.region_average)
+          : null,
+      housing_cost_by_housing_type:
+        category === 'housing'
+          ? (analysis.housing_cost_by_housing_type ??
+            this.defaultAnalysisRentByHousingType(category))
           : [],
       demographics:
         category === 'demographics' ? (analysis.demographics ?? this.emptyDemographics()) : null,
@@ -1179,21 +1302,29 @@ export class RegionService {
   }
 
   private toAnalysisPercentile(
-    percentile:
-      | {
-          direction: 'top' | 'bottom';
-          percent: number;
-        }
-      | null
-      | undefined,
+    percentile: AiAnalysisResponse['percentile'],
   ): RegionAnalysisResponseDto['percentile'] {
     if (!percentile) {
       return null;
     }
 
+    const topPercent =
+      percentile.top_percent ??
+      (percentile.percent === undefined
+        ? undefined
+        : percentile.direction === 'bottom'
+          ? 100 - percentile.percent
+          : percentile.percent);
+    if (topPercent === undefined) return null;
+    const label =
+      percentile.percentile_label ?? percentile.direction ?? (topPercent > 50 ? 'bottom' : 'top');
     return {
-      direction: percentile.direction,
-      percent: Math.round(percentile.percent),
+      top_percent: topPercent,
+      percentile_label: label,
+      display_percent:
+        percentile.display_percent ??
+        percentile.percent ??
+        Math.max(1, Math.min(50, Math.round(label === 'bottom' ? 100 - topPercent : topPercent))),
     };
   }
 
@@ -1208,14 +1339,20 @@ export class RegionService {
       | undefined,
   ): AiAnalysisResponse['percentile'] {
     if (!value) return null;
-    if (value.display_percent !== null && value.display_percent !== undefined) {
-      return {
-        direction: value.percentile_label === '하위' ? 'bottom' : 'top',
-        percent: value.display_percent,
-      };
-    }
     if (value.top_percent === null || value.top_percent === undefined) return null;
-    return { direction: 'top', percent: value.top_percent };
+    return {
+      top_percent: value.top_percent,
+      percentile_label: value.percentile_label === '하위' ? 'bottom' : 'top',
+      display_percent:
+        value.display_percent ??
+        Math.max(
+          1,
+          Math.min(
+            50,
+            Math.round(value.top_percent > 50 ? 100 - value.top_percent : value.top_percent),
+          ),
+        ),
+    };
   }
 
   private toNullableFrontendScore(value: number | string | null | undefined): number | null {
@@ -1270,53 +1407,53 @@ export class RegionService {
 
   private defaultAnalysisRentByHousingType(
     category: string,
-  ): RegionAnalysisResponseDto['rent_by_housing_type'] {
+  ): RegionAnalysisResponseDto['housing_cost_by_housing_type'] {
     if (category !== 'housing') {
       return [];
     }
 
     return DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
       housing_type: housingType,
-      average_monthly_rent: null,
-      seoul_average_monthly_rent: null,
+      average_value: null,
+      seoul_average_value: null,
     }));
   }
 
   private toDetailRentByHousingType(
     housingVisualization: AiHousingVisualizationResponse | null,
-  ): RegionDetailResponseDto['rent_by_housing_type'] {
+  ): RegionDetailResponseDto['housing_cost_by_housing_type'] {
     if (!housingVisualization) {
       return DEFAULT_RENT_BY_HOUSING_TYPE.map((housingType) => ({
         housing_type: housingType,
-        average_monthly_rent: null,
-        seoul_average_monthly_rent: null,
+        average_value: null,
+        seoul_average_value: null,
       }));
     }
 
     return [
       {
         housing_type: 'villa',
-        average_monthly_rent: housingVisualization.housing?.rowhouse?.value ?? null,
-        seoul_average_monthly_rent: housingVisualization.seoul_average?.rowhouse ?? null,
+        average_value: housingVisualization.housing?.rowhouse?.value ?? null,
+        seoul_average_value: housingVisualization.seoul_average?.rowhouse ?? null,
       },
       {
         housing_type: 'officetel',
-        average_monthly_rent: housingVisualization.housing?.officetel?.value ?? null,
-        seoul_average_monthly_rent: housingVisualization.seoul_average?.officetel ?? null,
+        average_value: housingVisualization.housing?.officetel?.value ?? null,
+        seoul_average_value: housingVisualization.seoul_average?.officetel ?? null,
       },
       {
         housing_type: 'apartment',
-        average_monthly_rent: housingVisualization.housing?.apartment?.value ?? null,
-        seoul_average_monthly_rent: housingVisualization.seoul_average?.apartment ?? null,
+        average_value: housingVisualization.housing?.apartment?.value ?? null,
+        seoul_average_value: housingVisualization.seoul_average?.apartment ?? null,
       },
     ];
   }
 
   private calculateAverageMonthlyRent(
-    rentByHousingType: RegionDetailResponseDto['rent_by_housing_type'],
+    rentByHousingType: RegionDetailResponseDto['housing_cost_by_housing_type'],
   ): number | null {
     const rents = rentByHousingType
-      .map((rent) => rent.average_monthly_rent)
+      .map((rent) => rent.average_value)
       .filter((rent): rent is number => rent !== null);
 
     if (rents.length === 0) {
@@ -1325,14 +1462,14 @@ export class RegionService {
 
     const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
 
-    return Math.round(averageRent * 10) / 10;
+    return Math.round(averageRent * 100) / 100;
   }
 
   private calculateSeoulAverageMonthlyRent(
-    rentByHousingType: RegionDetailResponseDto['rent_by_housing_type'],
+    rentByHousingType: RegionDetailResponseDto['housing_cost_by_housing_type'],
   ): number | null {
     const rents = rentByHousingType
-      .map((rent) => rent.seoul_average_monthly_rent)
+      .map((rent) => rent.seoul_average_value)
       .filter((rent): rent is number => rent !== null);
 
     if (rents.length === 0) {
@@ -1341,7 +1478,7 @@ export class RegionService {
 
     const averageRent = rents.reduce((sum, rent) => sum + rent, 0) / rents.length;
 
-    return Math.round(averageRent * 10) / 10;
+    return Math.round(averageRent * 100) / 100;
   }
 
   private async findAiFeature(regionCode: string): Promise<AiFeatureResponse | null> {
@@ -1351,6 +1488,7 @@ export class RegionService {
   private async findAiAnalysis(
     regionCode: string,
     category: string,
+    contractType: ContractType,
   ): Promise<AiAnalysisResponse | null> {
     const analysisSnapshot = await this.findRegionSnapshotData<Record<string, AiAnalysisResponse>>(
       regionCode,
@@ -1358,11 +1496,16 @@ export class RegionService {
     );
 
     if (analysisSnapshot?.[category]) {
-      return analysisSnapshot[category];
+      return category === 'housing'
+        ? (selectContractSnapshot(
+            analysisSnapshot[category] as unknown as Record<string, unknown>,
+            contractType,
+          ) as unknown as AiAnalysisResponse | null)
+        : analysisSnapshot[category];
     }
 
     if (category === 'housing') {
-      return this.findAiHousingAnalysis(regionCode);
+      return this.findAiHousingAnalysis(regionCode, contractType);
     }
 
     if (category === 'demographics') {
@@ -1374,11 +1517,16 @@ export class RegionService {
 
   private async findAiRegionRecommendations(
     regionCode: string,
+    contractType: ContractType,
   ): Promise<AiRegionRecommendationsResponse | null> {
-    return this.findRegionSnapshotData<AiRegionRecommendationsResponse>(
+    const snapshot = await this.findRegionSnapshotData<Record<string, unknown>>(
       regionCode,
       'recommendationSnapshot',
     );
+    return selectContractSnapshot(
+      snapshot,
+      contractType,
+    ) as unknown as AiRegionRecommendationsResponse | null;
   }
 
   private async findAiComparisonAnalysis(
@@ -1421,9 +1569,9 @@ export class RegionService {
       sido_name: '서울특별시',
       category,
       data_version:
+        percentiles?.calculation_version ??
         categoryPercentile?.feature_version ??
         comparison?.feature_version ??
-        percentiles?.calculation_version ??
         null,
       score:
         this.getComparisonScore(comparison, category, 'region') ??
@@ -1507,8 +1655,11 @@ export class RegionService {
     };
   }
 
-  private async findAiHousingAnalysis(regionCode: string): Promise<AiAnalysisResponse | null> {
-    const housingVisualization = await this.findAiHousingVisualization(regionCode);
+  private async findAiHousingAnalysis(
+    regionCode: string,
+    contractType: ContractType,
+  ): Promise<AiAnalysisResponse | null> {
+    const housingVisualization = await this.findAiHousingVisualization(regionCode, contractType);
 
     if (!housingVisualization) {
       return null;
@@ -1534,25 +1685,25 @@ export class RegionService {
       },
       metrics: [
         {
-          name: '연립다세대 평균 월세',
-          unit: '만원',
+          name: `연립다세대 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+          unit: contractType === 'jeonse' ? '억원' : '만원/월',
           value: housingVisualization.housing?.rowhouse?.value ?? null,
         },
         {
-          name: '오피스텔 평균 월세',
-          unit: '만원',
+          name: `오피스텔 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+          unit: contractType === 'jeonse' ? '억원' : '만원/월',
           value: housingVisualization.housing?.officetel?.value ?? null,
         },
         {
-          name: '아파트 평균 월세',
-          unit: '만원',
+          name: `아파트 평균 ${contractType === 'jeonse' ? '전세금' : '월세'}`,
+          unit: contractType === 'jeonse' ? '억원' : '만원/월',
           value: housingVisualization.housing?.apartment?.value ?? null,
         },
       ],
       summary: {
         description: null,
       },
-      rent_by_housing_type: rentByHousingType,
+      housing_cost_by_housing_type: rentByHousingType,
     };
   }
 
@@ -1572,19 +1723,24 @@ export class RegionService {
     } as const;
 
     return (
-      comparison?.scores?.[
-      category as 'traffic' | 'convenience' | 'safety' | 'noise'
-    ]?.[detailScoreKeyMap[scope]] ?? null
+      comparison?.scores?.[category as 'traffic' | 'convenience' | 'safety' | 'noise']?.[
+        detailScoreKeyMap[scope]
+      ] ?? null
     );
   }
 
   private async findAiHousingVisualization(
     regionCode: string,
+    contractType: ContractType,
   ): Promise<AiHousingVisualizationResponse | null> {
-    return this.findRegionSnapshotData<AiHousingVisualizationResponse>(
+    const snapshot = await this.findRegionSnapshotData<Record<string, unknown>>(
       regionCode,
       'housingSnapshot',
     );
+    return selectContractSnapshot(
+      snapshot,
+      contractType,
+    ) as unknown as AiHousingVisualizationResponse | null;
   }
 
   private async findAiPercentiles(regionCode: string): Promise<AiPercentilesResponse | null> {
@@ -1620,6 +1776,24 @@ export class RegionService {
     const value = snapshot?.[key] ?? null;
 
     return value as T | null;
+  }
+
+  private async contractFor(sessionId?: string, requested?: string): Promise<ContractType> {
+    if (!sessionId) return resolveContractType(null, requested);
+    await this.assertSessionExists(sessionId);
+    const onboarding = await this.onboardingRepository.findOne({ where: { sessionId } });
+    return resolveContractType(onboarding?.contractType ?? null, requested);
+  }
+
+  private averageHousingSnapshot(
+    snapshot: RegionSnapshot | null,
+    contractType: ContractType,
+  ): number | null {
+    const housing = selectContractSnapshot(
+      snapshot?.housingSnapshot,
+      contractType,
+    ) as AiHousingVisualizationResponse | null;
+    return this.calculateAverageMonthlyRent(this.toDetailRentByHousingType(housing));
   }
 
   private toNullableNumber(value: number | string | null): number | null {

@@ -46,9 +46,7 @@ async function seed() {
   const CHUNK = 500;
   for (let i = 0; i < regions.length; i += CHUNK) {
     await regionRepo.upsert(regions.slice(i, i + CHUNK), ['regionCode']);
-    process.stdout.write(
-      `\rregion 적재: ${Math.min(i + CHUNK, regions.length)}/${regions.length}`,
-    );
+    process.stdout.write(`\rregion 적재: ${Math.min(i + CHUNK, regions.length)}/${regions.length}`);
   }
   console.log('\nregion 적재 완료');
 
@@ -59,9 +57,7 @@ async function seed() {
 
   // region에 존재하는 코드만 필터 (FK 오류 방지)
   const validRegionCodes = new Set(regions.map((r) => r.regionCode));
-  const validMappings = mappingRows.filter((m) =>
-    validRegionCodes.has(m.regionCode),
-  );
+  const validMappings = mappingRows.filter((m) => validRegionCodes.has(m.regionCode));
   console.log(
     `유효 매핑: ${validMappings.length}개 (제외: ${mappingRows.length - validMappings.length}개)`,
   );
@@ -75,10 +71,7 @@ async function seed() {
   );
 
   for (let i = 0; i < mappings.length; i += CHUNK) {
-    await mappingRepo.upsert(mappings.slice(i, i + CHUNK), [
-      'regionCode',
-      'adminCode',
-    ]);
+    await mappingRepo.upsert(mappings.slice(i, i + CHUNK), ['regionCode', 'adminCode']);
     process.stdout.write(
       `\rmapping 적재: ${Math.min(i + CHUNK, mappings.length)}/${mappings.length}`,
     );
