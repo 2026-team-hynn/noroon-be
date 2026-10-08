@@ -170,6 +170,8 @@ interface AiPercentilesResponse {
     rank_order?: number | null;
     cohort_size?: number | null;
     top_percent?: number | null;
+    percentile_label?: '상위' | '하위';
+    display_percent?: number | null;
     data_version?: string | null;
   }[];
   categories?: {
@@ -178,6 +180,8 @@ interface AiPercentilesResponse {
     rank_order?: number | null;
     cohort_size?: number | null;
     top_percent?: number | null;
+    percentile_label?: '상위' | '하위';
+    display_percent?: number | null;
     feature_version?: string | null;
   }[];
   traffic?: {
@@ -1189,8 +1193,29 @@ export class RegionService {
 
     return {
       direction: percentile.direction,
-      percent: this.toFrontendScore(percentile.percent),
+      percent: Math.round(percentile.percent),
     };
+  }
+
+  private toAiPercentile(
+    value:
+      | {
+          top_percent?: number | null;
+          percentile_label?: '상위' | '하위';
+          display_percent?: number | null;
+        }
+      | null
+      | undefined,
+  ): AiAnalysisResponse['percentile'] {
+    if (!value) return null;
+    if (value.display_percent !== null && value.display_percent !== undefined) {
+      return {
+        direction: value.percentile_label === '하위' ? 'bottom' : 'top',
+        percent: value.display_percent,
+      };
+    }
+    if (value.top_percent === null || value.top_percent === undefined) return null;
+    return { direction: 'top', percent: value.top_percent };
   }
 
   private toNullableFrontendScore(value: number | string | null | undefined): number | null {
@@ -1382,13 +1407,7 @@ export class RegionService {
         name: metric.display_name,
         unit: metric.unit ?? null,
         value: metric.display_value ?? null,
-        percentile:
-          metric.top_percent === null || metric.top_percent === undefined
-            ? null
-            : {
-                direction: 'top' as const,
-                percent: metric.top_percent,
-              },
+        percentile: this.toAiPercentile(metric),
         tooltip_key: metric.metric_key,
         description: metric.direction ?? null,
       }));
@@ -1410,13 +1429,7 @@ export class RegionService {
         this.getComparisonScore(comparison, category, 'region') ??
         categoryPercentile?.category_score ??
         null,
-      percentile:
-        categoryPercentile?.top_percent === null || categoryPercentile?.top_percent === undefined
-          ? null
-          : {
-              direction: 'top',
-              percent: categoryPercentile.top_percent,
-            },
+      percentile: this.toAiPercentile(categoryPercentile),
       comparison: {
         region_average: this.getComparisonScore(comparison, category, 'region'),
         sigungu_average: this.getComparisonScore(comparison, category, 'sigungu'),
@@ -1473,13 +1486,7 @@ export class RegionService {
             name: metric.display_name,
             unit: metric.unit ?? null,
             value: metric.display_value ?? null,
-            percentile:
-              metric.top_percent === null || metric.top_percent === undefined
-                ? null
-                : {
-                    direction: 'top' as const,
-                    percent: metric.top_percent,
-                  },
+            percentile: this.toAiPercentile(metric),
             tooltip_key: metric.metric_key,
             description: metric.direction ?? null,
           })),

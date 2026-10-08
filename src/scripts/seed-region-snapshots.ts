@@ -23,6 +23,8 @@ interface PercentileCategorySnapshot extends RegionSnapshotJson {
   category_key: string;
   category_score?: number | null;
   top_percent?: number | null;
+  percentile_label?: '상위' | '하위';
+  display_percent?: number | null;
 }
 
 interface PercentileMetricSnapshot extends RegionSnapshotJson {
@@ -33,6 +35,8 @@ interface PercentileMetricSnapshot extends RegionSnapshotJson {
   display_value?: number | null;
   direction?: string | null;
   top_percent?: number | null;
+  percentile_label?: '상위' | '하위';
+  display_percent?: number | null;
 }
 
 interface SnapshotPayload {
@@ -55,7 +59,11 @@ interface AiCategorySummary extends RegionSnapshotJson {
 
 const SEOUL_SIDO_CODE = '11';
 const ANALYSIS_SCORE_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
-const AI_SUMMARY_CATEGORIES = ['convenience', 'safety', 'noise', 'population', 'traffic'] as const;
+const AI_SUMMARY_CATEGORIES = [
+  'convenience', 'safety', 'noise', 'demographics', 'traffic', 'housing',
+] as const;
+// The current onboarding and FE expose monthly rent only.
+const AI_CONTRACT_TYPE = 'monthly';
 const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
 const SNAPSHOT_REQUEST_TIMEOUT_MS = Number(process.env.REGION_SNAPSHOT_TIMEOUT_MS ?? 30000);
 const SHOULD_REFRESH_AI_SUMMARY = process.env.REGION_SNAPSHOT_REFRESH_AI_SUMMARY !== 'false';
@@ -262,7 +270,9 @@ async function fetchRegionSnapshot(
       };
     }
 
-    const housing = await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/housing/visualization`);
+    const housing = await fetchJson(
+      `${aiServerBaseUrl}/regions/${regionCode}/housing/visualization?contract_type=${AI_CONTRACT_TYPE}`,
+    );
 
     return {
       feature,
@@ -338,7 +348,9 @@ async function fetchRegionSnapshot(
       };
     }
 
-    const recommendation = await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/recommendations`);
+    const recommendation = await fetchJson(
+      `${aiServerBaseUrl}/regions/${regionCode}/recommendations?contract_type=${AI_CONTRACT_TYPE}`,
+    );
 
     return {
       feature,
@@ -397,9 +409,13 @@ async function fetchRegionSnapshot(
     await Promise.all([
       fetchRegionDetail(aiServerBaseUrl, regionCode),
       fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/percentiles`),
-      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/housing/visualization`),
+      fetchJson(
+        `${aiServerBaseUrl}/regions/${regionCode}/housing/visualization?contract_type=${AI_CONTRACT_TYPE}`,
+      ),
       fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/population/visualization`),
-      fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/recommendations`),
+      fetchJson(
+        `${aiServerBaseUrl}/regions/${regionCode}/recommendations?contract_type=${AI_CONTRACT_TYPE}`,
+      ),
       SHOULD_REFRESH_AI_SUMMARY ? fetchSingleRegionSummary(aiServerBaseUrl, regionCode) : null,
     ]);
 
@@ -427,11 +443,11 @@ async function fetchSingleRegionSummary(
   regionCode: string,
 ): Promise<RegionSnapshotJson | null> {
   const body = {
-    region_code: regionCode,
     categories: AI_SUMMARY_CATEGORIES,
+    contract_type: AI_CONTRACT_TYPE,
   };
 
-  return fetchPostJson(`${aiServerBaseUrl}/regions/ai-summary/categories`, body);
+  return fetchPostJson(`${aiServerBaseUrl}/regions/${regionCode}/analysis-summaries`, body);
 }
 
 function buildAnalysisSnapshot(
@@ -492,13 +508,7 @@ function buildScoreAnalysis(
       feature.data_version ??
       null,
     score: getComparisonScore(comparison, category, 'region') ?? toNullableNumber(feature[scoreKey]),
-    percentile:
-      categoryPercentile?.top_percent === null || categoryPercentile?.top_percent === undefined
-        ? null
-        : {
-            direction: 'top',
-            percent: categoryPercentile.top_percent,
-          },
+    percentile: toDisplayPercentile(categoryPercentile),
     comparison: {
       region_average: getComparisonScore(comparison, category, 'region'),
       sigungu_average: getComparisonScore(comparison, category, 'sigungu'),
@@ -508,13 +518,7 @@ function buildScoreAnalysis(
       name: metric.display_name,
       unit: metric.unit ?? null,
       value: metric.display_value ?? null,
-      percentile:
-        metric.top_percent === null || metric.top_percent === undefined
-          ? null
-          : {
-              direction: 'top',
-              percent: metric.top_percent,
-            },
+      percentile: toDisplayPercentile(metric),
       tooltip_key: metric.metric_key,
       description: metric.direction ?? null,
     })),
@@ -648,13 +652,7 @@ function buildDemographicsAnalysis(
         name: metric.display_name ?? metric.metric_key ?? null,
         unit: metric.unit ?? null,
         value: metric.display_value ?? null,
-        percentile:
-          metric.top_percent === null || metric.top_percent === undefined
-            ? null
-            : {
-                direction: 'top',
-                percent: metric.top_percent,
-              },
+        percentile: toDisplayPercentile(metric),
         tooltip_key: metric.metric_key,
         description: metric.direction ?? null,
       })),
@@ -693,9 +691,11 @@ function buildSummaryDescriptionMap(
     noise:
       getAiCategorySummaryDescription(aiSummary, 'noise') ??
       getExistingSummaryDescription(existingAnalysis, 'noise'),
-    housing: getExistingSummaryDescription(existingAnalysis, 'housing'),
+    housing:
+      getAiCategorySummaryDescription(aiSummary, 'housing') ??
+      getExistingSummaryDescription(existingAnalysis, 'housing'),
     demographics:
-      getAiCategorySummaryDescription(aiSummary, 'population') ??
+      getAiCategorySummaryDescription(aiSummary, 'demographics') ??
       getExistingSummaryDescription(existingAnalysis, 'demographics'),
   };
 }
@@ -704,6 +704,14 @@ function getAiCategorySummaryDescription(
   aiSummary: RegionSnapshotJson | null,
   category: string,
 ): string | null {
+  const summaryMap = aiSummary?.summaries;
+  if (summaryMap && typeof summaryMap === 'object' && !Array.isArray(summaryMap)) {
+    const item = (summaryMap as Record<string, unknown>)[category];
+    if (item && typeof item === 'object') {
+      return toNullableString((item as AiCategorySummary).summary);
+    }
+  }
+
   const summaries = Array.isArray(aiSummary?.summaries) ? aiSummary.summaries : [];
   const summary = summaries.find(
     (item): item is AiCategorySummary =>
@@ -717,6 +725,20 @@ function getAiCategorySummaryDescription(
   }
 
   return toNullableString(summary?.summary);
+}
+
+function toDisplayPercentile(
+  value: PercentileCategorySnapshot | PercentileMetricSnapshot | null,
+): { direction: 'top' | 'bottom'; percent: number } | null {
+  if (!value) return null;
+  if (value.display_percent !== null && value.display_percent !== undefined) {
+    return {
+      direction: value.percentile_label === '하위' ? 'bottom' : 'top',
+      percent: value.display_percent,
+    };
+  }
+  if (value.top_percent === null || value.top_percent === undefined) return null;
+  return { direction: 'top', percent: value.top_percent };
 }
 
 function getExistingSummaryDescription(

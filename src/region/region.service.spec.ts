@@ -550,6 +550,41 @@ describe('RegionService', () => {
     });
   });
 
+  it('keeps AI percentile display values including top 1 and bottom 11', async () => {
+    regionRepository.findOne.mockResolvedValue({
+      regionCode: '1130510100',
+      regionName: '수유동',
+      sidoCode: '11',
+      sidoName: '서울특별시',
+      sigunguCode: '11305',
+      sigunguName: '강북구',
+    } as Region);
+    regionSummaryRepository.findOne.mockResolvedValue(null);
+    regionSnapshotRepository.findOne.mockResolvedValue({
+      analysisSnapshot: {
+        noise: {
+          region_code: '1130510100',
+          region_name: '수유동',
+          category: 'noise',
+          score: 72,
+          percentile: { direction: 'bottom', percent: 11 },
+          metrics: [
+            {
+              name: '소음진동민원 발생 수',
+              value: 1,
+              percentile: { direction: 'top', percent: 1 },
+            },
+          ],
+        },
+      },
+    } as RegionSnapshot);
+
+    const result = await service.findRegionAnalysis('1130510100', { category: 'noise' });
+
+    expect(result.percentile).toEqual({ direction: 'bottom', percent: 11 });
+    expect(result.metrics[0].percentile).toEqual({ direction: 'top', percent: 1 });
+  });
+
   it('finds demographic analysis', async () => {
     delete process.env.AI_SERVER_BASE_URL;
     regionRepository.findOne.mockResolvedValue({

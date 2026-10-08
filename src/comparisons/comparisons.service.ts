@@ -514,12 +514,12 @@ export class ComparisonsService {
     const timeout = setTimeout(() => controller.abort(), AI_SUMMARY_REQUEST_TIMEOUT_MS);
 
     try {
-      const response = await fetch(`${aiServerBaseUrl}/regions/ai-summary`, {
+      const response = await fetch(`${aiServerBaseUrl}/regions/comparison-summary`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ region_codes: regionCodes }),
+        body: JSON.stringify({ region_codes: regionCodes, contract_type: 'monthly' }),
         signal: controller.signal,
       });
 

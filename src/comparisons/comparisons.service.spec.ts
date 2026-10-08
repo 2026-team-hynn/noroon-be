@@ -93,6 +93,39 @@ describe('ComparisonsService', () => {
     );
   });
 
+  it('requests the contract-specific AI comparison summary', async () => {
+    process.env.AI_SERVER_BASE_URL = 'http://ai:8000';
+    regionRepository.find.mockResolvedValue([
+      { regionCode: '1130510100' } as Region,
+      { regionCode: '1129013300' } as Region,
+    ]);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ summary: '두 지역의 교통과 주거비를 비교했어요.' }),
+    } as Response);
+
+    try {
+      await service.createComparison({ region_codes: ['1130510100', '1129013300'] });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://ai:8000/api/v1/regions/comparison-summary',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            region_codes: ['1130510100', '1129013300'],
+            contract_type: 'monthly',
+          }),
+        }),
+      );
+      expect(comparisonLogRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ aiSummary: '두 지역의 교통과 주거비를 비교했어요.' }),
+      );
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('finds comparison result with category top regions', async () => {
     comparisonLogRepository.findOne.mockResolvedValue({
       comparisonId: '550e8400-e29b-41d4-a716-446655440002',
