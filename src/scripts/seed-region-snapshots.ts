@@ -520,7 +520,7 @@ async function fetchSingleRegionSummary(
   contractType: 'jeonse' | 'monthly' = 'monthly',
 ): Promise<RegionSnapshotJson | null> {
   const body = {
-    categories: AI_SUMMARY_CATEGORIES,
+    categories: contractType === 'jeonse' ? ['housing'] : AI_SUMMARY_CATEGORIES,
     contract_type: contractType,
   };
 
