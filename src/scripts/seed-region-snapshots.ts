@@ -209,47 +209,63 @@ async function refreshAiCategorySummaries(
 
   const failures: string[] = [];
   let savedCount = 0;
-  for (let index = 0; index < targetRegions.length; index += SNAPSHOT_FETCH_CONCURRENCY) {
-    const chunk = targetRegions.slice(index, index + SNAPSHOT_FETCH_CONCURRENCY);
-    const results = await Promise.all(
-      chunk.map(async (region) => {
-        const existing = snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null;
-        if (!existing) return false;
+  let nextIndex = 0;
+  let processedCount = 0;
+  const retryCount = Math.max(
+    1,
+    Math.min(3, Number(process.env.REGION_SNAPSHOT_AI_SUMMARY_RETRY_COUNT ?? 3)),
+  );
+  const refreshRegion = async (region: Region): Promise<boolean> => {
+    const existing = snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null;
+    if (!existing) return false;
 
-        const body = { categories: AI_SUMMARY_CATEGORIES, contract_type: AI_CONTRACT_TYPE };
-        for (let attempt = 1; attempt <= 3; attempt += 1) {
-          const response = await fetchPostJson(
-            `${aiServerBaseUrl}/regions/${region.regionCode}/analysis-summaries`,
-            body,
-          );
-          const updated = applyCategorySummaries(
-            existing,
-            response,
-            region.regionCode,
-            refreshId,
-            expectedDataVersion,
-          );
-          if (updated) {
-            await snapshotRepository.save({
-              regionCode: region.regionCode,
-              analysisSnapshot: updated,
-            });
-            return true;
-          }
-          console.warn(`AI summary refresh retry: ${region.regionCode} attempt=${attempt}`);
-          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+    const body = { categories: AI_SUMMARY_CATEGORIES, contract_type: AI_CONTRACT_TYPE };
+    for (let attempt = 1; attempt <= retryCount; attempt += 1) {
+      const response = await fetchPostJson(
+        `${aiServerBaseUrl}/regions/${region.regionCode}/analysis-summaries`,
+        body,
+      );
+      const updated = applyCategorySummaries(
+        existing,
+        response,
+        region.regionCode,
+        refreshId,
+        expectedDataVersion,
+      );
+      if (updated) {
+        await snapshotRepository.save({
+          regionCode: region.regionCode,
+          analysisSnapshot: updated,
+        });
+        return true;
+      }
+      console.warn(`AI summary refresh retry: ${region.regionCode} attempt=${attempt}`);
+      if (attempt < retryCount) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+    }
+    return false;
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(SNAPSHOT_FETCH_CONCURRENCY, targetRegions.length) }, async () => {
+      while (nextIndex < targetRegions.length) {
+        const region = targetRegions[nextIndex++];
+        let success = false;
+        try {
+          success = await refreshRegion(region);
+        } catch (error) {
+          console.warn(`AI summary refresh failed: ${region.regionCode}`, error);
         }
-        return false;
-      }),
-    );
-    results.forEach((success, offset) => {
-      if (success) savedCount += 1;
-      else failures.push(chunk[offset].regionCode);
-    });
-    console.log(
-      `AI summary refresh progress: ${Math.min(index + chunk.length, targetRegions.length)}/${targetRegions.length} saved=${savedCount} failed=${failures.length}`,
-    );
-  }
+        if (success) savedCount += 1;
+        else failures.push(region.regionCode);
+        processedCount += 1;
+        if (processedCount % 10 === 0 || processedCount === targetRegions.length) {
+          console.log(
+            `AI summary refresh progress: ${processedCount}/${targetRegions.length} saved=${savedCount} failed=${failures.length}`,
+          );
+        }
+      }
+    }),
+  );
 
   console.log(`AI summary refresh saved_count=${savedCount} failed_count=${failures.length}`);
   if (failures.length > 0) {
