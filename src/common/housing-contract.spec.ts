@@ -20,6 +20,9 @@ describe('contract-specific housing v2', () => {
     expect(isValidHousingBudget('jeonse', 3.42)).toBe(false);
     expect(isValidHousingBudget('monthly', 80)).toBe(true);
     expect(isValidHousingBudget('monthly', 80.5)).toBe(false);
+    expect(isValidHousingBudget('jeonse', null)).toBe(true);
+    expect(isValidHousingBudget('monthly', null)).toBe(true);
+    expect(isValidHousingBudget('monthly', undefined)).toBe(false);
   });
 
   it('preserves null instead of fabricating an amount', () => {

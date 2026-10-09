@@ -61,7 +61,7 @@ export class OnboardingResponseDto {
 
   @ApiPropertyOptional({
     example: 3.5,
-    description: '전세는 억원, 월세는 만원/월 기준 예산',
+    description: '전세는 억원, 월세는 만원/월 기준 예산. null은 예산 제한 없음',
     nullable: true,
   })
   housing_budget: number | null;

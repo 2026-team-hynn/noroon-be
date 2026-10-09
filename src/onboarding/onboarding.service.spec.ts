@@ -31,6 +31,7 @@ describe('OnboardingService v2', () => {
   it.each([
     ['jeonse', 3.5],
     ['monthly', 80],
+    ['monthly', null],
   ] as const)('stores %s preference with its own budget unit', async (contractType, budget) => {
     await expect(
       service.saveOnboarding({
@@ -52,6 +53,7 @@ describe('OnboardingService v2', () => {
     ['monthly', 80.5],
     ['invalid', 80],
     ['monthly', 0],
+    ['monthly', undefined],
   ])('rejects invalid housing preference %s/%s', async (contractType, budget) => {
     await expect(
       service.saveOnboarding({
@@ -85,6 +87,24 @@ describe('OnboardingService v2', () => {
     onboardingRepository.findOne.mockResolvedValue({ contractType: 'monthly', housingBudget: 80 });
     await expect(service.updateOnboarding(sessionId, { contract_type: 'jeonse' })).rejects.toThrow(
       BadRequestException,
+    );
+  });
+
+  it('accepts null as an unlimited budget when changing contract type', async () => {
+    const onboarding = { contractType: 'monthly', housingBudget: 80 };
+    onboardingRepository.findOne.mockResolvedValue(onboarding);
+    await service.updateOnboarding(sessionId, { contract_type: 'jeonse', housing_budget: null });
+    expect(onboardingRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ contractType: 'jeonse', housingBudget: null }),
+    );
+  });
+
+  it('clears an existing budget when null is explicitly provided', async () => {
+    const onboarding = { contractType: 'monthly', housingBudget: 80 };
+    onboardingRepository.findOne.mockResolvedValue(onboarding);
+    await service.updateOnboarding(sessionId, { housing_budget: null });
+    expect(onboardingRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ contractType: 'monthly', housingBudget: null }),
     );
   });
 

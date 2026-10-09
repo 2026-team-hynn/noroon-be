@@ -248,6 +248,45 @@ describe('RecommendationsService', () => {
     });
   });
 
+  it('does not filter candidates by housing cost when budget is null', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: null,
+      targetStationId: null,
+      maxCommuteMinutes: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue(null);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1130510100',
+        regionName: '수유동',
+        sigunguName: '강북구',
+        centerLat: '37.6389000',
+        centerLng: '127.0255000',
+        noiseScore: 60,
+        safetyScore: 80,
+        convenienceScore: 90,
+        trafficScore: 95,
+        baseScore: 82,
+        rowhouseRent: 500,
+      }),
+    ]);
+
+    const response = await service.createRecommendation({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+    });
+
+    expect(response.recommendations).toEqual([
+      expect.objectContaining({
+        region_code: '1130510100',
+        housing_cost: { contract_type: 'monthly', value: 500, unit: '만원/월' },
+      }),
+    ]);
+  });
+
   it('finds cached recommendation result', async () => {
     const payload = {
       request_id: '550e8400-e29b-41d4-a716-446655440001',

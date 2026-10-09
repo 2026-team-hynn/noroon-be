@@ -60,8 +60,12 @@ export function housingCost(
   };
 }
 
-export function isValidHousingBudget(contractType: unknown, value: unknown): value is number {
+export function isValidHousingBudget(
+  contractType: unknown,
+  value: unknown,
+): value is number | null {
   if (contractType !== 'monthly' && contractType !== 'jeonse') return false;
+  if (value === null) return true;
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return false;
   if (contractType === 'monthly') return Number.isInteger(value);
   return Math.abs(value * 10 - Math.round(value * 10)) < 1e-8;

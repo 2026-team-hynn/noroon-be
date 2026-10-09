@@ -220,13 +220,15 @@ export class RecommendationsService {
     ]);
     if (
       !onboarding ||
-      onboarding.housingBudget === null ||
-      !isValidHousingBudget(onboarding.contractType, Number(onboarding.housingBudget))
+      !isValidHousingBudget(
+        onboarding.contractType,
+        onboarding.housingBudget === null ? null : Number(onboarding.housingBudget),
+      )
     ) {
       throw new BadRequestException({
         error: {
           code: 'ONBOARDING_INCOMPLETE',
-          message: '계약 유형과 주거비 예산을 설정해주세요.',
+          message: '계약 유형과 온보딩 정보를 설정해주세요.',
         },
       });
     }

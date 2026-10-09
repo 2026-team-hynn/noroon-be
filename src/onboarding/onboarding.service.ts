@@ -91,7 +91,7 @@ export class OnboardingService {
       });
     }
 
-    if (dto.contract_type === null || dto.housing_budget === null) {
+    if (dto.contract_type === null) {
       this.invalidHousingPreference();
     }
     if (
@@ -103,8 +103,11 @@ export class OnboardingService {
     }
     this.validateHousingPreference(
       dto.contract_type ?? onboarding.contractType,
-      dto.housing_budget ??
-        (onboarding.housingBudget === null ? null : Number(onboarding.housingBudget)),
+      dto.housing_budget !== undefined
+        ? dto.housing_budget
+        : onboarding.housingBudget === null
+          ? null
+          : Number(onboarding.housingBudget),
     );
     this.applyUpdate(onboarding, dto);
 

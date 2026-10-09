@@ -6,9 +6,12 @@ export class UpdateOnboardingDto {
   @Allow()
   contract_type?: 'jeonse' | 'monthly';
 
-  @ApiPropertyOptional({ description: '전세: 억원(소수 첫째 자리), 월세: 만원/월(정수)' })
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'null은 예산 제한 없음. 전세: 억원(소수 첫째 자리), 월세: 만원/월(정수)',
+  })
   @Allow()
-  housing_budget?: number;
+  housing_budget?: number | null;
 
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()

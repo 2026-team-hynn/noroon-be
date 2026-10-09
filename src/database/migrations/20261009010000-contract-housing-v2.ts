@@ -16,7 +16,7 @@ export class ContractHousingV220261009010000 implements MigrationInterface {
     await queryRunner.query(
       'UPDATE onboarding SET housing_budget = monthly_budget WHERE monthly_budget IS NOT NULL',
     );
-    // Keep incomplete legacy rows; new writes require a valid budget, recommendations reject null.
+    // Keep legacy null budgets; null also represents an explicit unlimited housing budget.
     await queryRunner.query(
       'ALTER TABLE onboarding DROP COLUMN deposit_budget, DROP COLUMN monthly_budget, DROP COLUMN residence_period_months',
     );
