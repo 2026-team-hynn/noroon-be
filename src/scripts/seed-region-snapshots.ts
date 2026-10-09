@@ -5,6 +5,7 @@ import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSnapshot, RegionSnapshotJson } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Region } from '../region/entities/region.entity';
+import { buildPopulationSnapshot, PopulationAgeGroup } from './region-population-snapshot';
 
 interface AiFeatureSnapshot extends RegionSnapshotJson {
   region_code: string;
@@ -78,6 +79,7 @@ const SHOULD_REFRESH_DETAIL_ONLY = process.env.REGION_SNAPSHOT_DETAIL_ONLY === '
 const SHOULD_REFRESH_AI_SUMMARY_ONLY = process.env.REGION_SNAPSHOT_AI_SUMMARY_ONLY === 'true';
 const SHOULD_REFRESH_RECOMMENDATION_ONLY =
   process.env.REGION_SNAPSHOT_RECOMMENDATION_ONLY === 'true';
+const SHOULD_REFRESH_POPULATION_ONLY = process.env.REGION_SNAPSHOT_POPULATION_ONLY === 'true';
 
 dotenv.config();
 
@@ -95,7 +97,7 @@ const AppDataSource = new DataSource({
 async function main(): Promise<void> {
   const aiServerBaseUrl = getAiServerApiBaseUrl();
 
-  if (!aiServerBaseUrl) {
+  if (!SHOULD_REFRESH_POPULATION_ONLY && !aiServerBaseUrl) {
     throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
   }
 
@@ -105,6 +107,11 @@ async function main(): Promise<void> {
     const regionRepository = AppDataSource.getRepository(Region);
     const summaryRepository = AppDataSource.getRepository(RegionSummary);
     const snapshotRepository = AppDataSource.getRepository(RegionSnapshot);
+    if (SHOULD_REFRESH_POPULATION_ONLY) {
+      await backfillPopulationSnapshots(snapshotRepository);
+      return;
+    }
+    if (!aiServerBaseUrl) throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
     const targetRegionCode = process.env.REGION_SNAPSHOT_REGION_CODE;
     const skipFeatureVersion = process.env.REGION_SNAPSHOT_SKIP_FEATURE_VERSION;
     const limit = Number(process.env.REGION_SNAPSHOT_LIMIT ?? 0);
@@ -154,6 +161,76 @@ async function main(): Promise<void> {
     console.log('============================');
   } finally {
     await AppDataSource.destroy();
+  }
+}
+
+async function backfillPopulationSnapshots(
+  snapshotRepository: Repository<RegionSnapshot>,
+): Promise<void> {
+  const snapshots = await snapshotRepository.find({
+    select: ['regionCode', 'populationSnapshot', 'percentileSnapshot', 'analysisSnapshot'],
+    order: { regionCode: 'ASC' },
+  });
+  const targetCode = process.env.REGION_SNAPSHOT_REGION_CODE;
+  const targetSnapshots = snapshots.filter(
+    (snapshot) =>
+      snapshot.regionCode.startsWith(SEOUL_SIDO_CODE) &&
+      (!targetCode || snapshot.regionCode === targetCode),
+  );
+  const failures: string[] = [];
+  let savedCount = 0;
+
+  for (const snapshot of targetSnapshots) {
+    const population = buildPopulationSnapshot(
+      snapshot.populationSnapshot,
+      snapshot.percentileSnapshot,
+    );
+    const ageGroups = population?.age_groups as PopulationAgeGroup[] | undefined;
+    const domesticRatio = toNullableNumber(population?.domestic_ratio);
+    const foreignRatio = toNullableNumber(population?.foreign_ratio);
+    const analysis = snapshot.analysisSnapshot;
+    const demographicsAnalysis = analysis?.demographics as RegionSnapshotJson | undefined;
+
+    if (
+      !population ||
+      !ageGroups ||
+      ageGroups.length !== 5 ||
+      domesticRatio === null ||
+      foreignRatio === null ||
+      !analysis ||
+      !demographicsAnalysis
+    ) {
+      failures.push(snapshot.regionCode);
+      continue;
+    }
+
+    const currentDemographics = (demographicsAnalysis.demographics ?? {}) as RegionSnapshotJson;
+    await snapshotRepository.save({
+      regionCode: snapshot.regionCode,
+      populationSnapshot: population,
+      analysisSnapshot: {
+        ...analysis,
+        demographics: {
+          ...demographicsAnalysis,
+          demographics: {
+            ...currentDemographics,
+            age_groups: ageGroups,
+            domestic_ratio: domesticRatio,
+            foreign_ratio: foreignRatio,
+            foreign_resident_ratio: foreignRatio,
+          },
+        },
+      },
+    });
+    savedCount += 1;
+    if (savedCount % 50 === 0) {
+      console.log(`population snapshot progress: ${savedCount}/${targetSnapshots.length}`);
+    }
+  }
+
+  console.log(`population snapshot saved_count=${savedCount} failed_count=${failures.length}`);
+  if (failures.length > 0 || targetSnapshots.length === 0) {
+    throw new Error(`population snapshot incomplete: ${failures.join(',') || 'no target regions'}`);
   }
 }
 
@@ -214,6 +291,7 @@ async function saveRegionSnapshot(
   const feature = payload.feature as AiFeatureSnapshot;
   const featureVersion = feature.data_version ?? feature.feature_version ?? null;
   const modelVersion = feature.model_version ?? null;
+  payload.population = buildPopulationSnapshot(payload.population, payload.percentile);
 
   await snapshotRepository.save({
     regionCode: region.regionCode,
@@ -747,6 +825,7 @@ function buildDemographicsAnalysis(
   summaryDescription: string | null,
   mentionedMetrics: string[],
 ): RegionSnapshotJson {
+  const ageGroups = buildPopulationSnapshot(population, percentile)?.age_groups ?? [];
   return {
     region_code: population?.region_code ?? feature.region_code,
     region_name: population?.region_name ?? feature.region_name,
@@ -789,7 +868,7 @@ function buildDemographicsAnalysis(
     },
     housing_cost_by_housing_type: [],
     demographics: {
-      age_groups: [],
+      age_groups: ageGroups,
       total: toNullableNumber(population?.total),
       domestic: toNullableNumber(population?.domestic),
       foreign: toNullableNumber(population?.foreign),
