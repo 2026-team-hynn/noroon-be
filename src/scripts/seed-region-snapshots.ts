@@ -5,6 +5,11 @@ import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSnapshot, RegionSnapshotJson } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Region } from '../region/entities/region.entity';
+import {
+  AI_SUMMARY_CATEGORIES,
+  applyCategorySummaries,
+  hasRefreshedCategorySummaries,
+} from './region-category-summary';
 import { withoutHousingSummaries } from './region-housing-summary';
 import { buildPopulationSnapshot, PopulationAgeGroup } from './region-population-snapshot';
 
@@ -62,13 +67,6 @@ interface AiCategorySummary extends RegionSnapshotJson {
 
 const SEOUL_SIDO_CODE = '11';
 const ANALYSIS_SCORE_CATEGORIES = ['traffic', 'convenience', 'safety', 'noise'] as const;
-const AI_SUMMARY_CATEGORIES = [
-  'convenience',
-  'safety',
-  'noise',
-  'demographics',
-  'traffic',
-] as const;
 const AI_CONTRACT_TYPE = 'monthly';
 const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
 const SNAPSHOT_REQUEST_TIMEOUT_MS = Number(process.env.REGION_SNAPSHOT_TIMEOUT_MS ?? 30000);
@@ -118,6 +116,10 @@ async function main(): Promise<void> {
       return;
     }
     if (!aiServerBaseUrl) throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
+    if (SHOULD_REFRESH_AI_SUMMARY_ONLY) {
+      await refreshAiCategorySummaries(aiServerBaseUrl, regionRepository, snapshotRepository);
+      return;
+    }
     const targetRegionCode = process.env.REGION_SNAPSHOT_REGION_CODE;
     const skipFeatureVersion = process.env.REGION_SNAPSHOT_SKIP_FEATURE_VERSION;
     const limit = Number(process.env.REGION_SNAPSHOT_LIMIT ?? 0);
@@ -167,6 +169,91 @@ async function main(): Promise<void> {
     console.log('============================');
   } finally {
     await AppDataSource.destroy();
+  }
+}
+
+async function refreshAiCategorySummaries(
+  aiServerBaseUrl: string,
+  regionRepository: Repository<Region>,
+  snapshotRepository: Repository<RegionSnapshot>,
+): Promise<void> {
+  const refreshId = process.env.REGION_SNAPSHOT_AI_SUMMARY_REFRESH_ID;
+  const expectedDataVersion = process.env.REGION_SNAPSHOT_AI_SUMMARY_DATA_VERSION;
+  if (!refreshId || !expectedDataVersion) {
+    throw new Error('AI 요약 재적재에는 refresh ID와 data version이 필요합니다.');
+  }
+
+  const targetCode = process.env.REGION_SNAPSHOT_REGION_CODE;
+  const limit = Number(process.env.REGION_SNAPSHOT_LIMIT ?? 0);
+  const snapshots = await snapshotRepository.find({
+    select: ['regionCode', 'analysisSnapshot'],
+    order: { regionCode: 'ASC' },
+  });
+  const snapshotByCode = new Map(snapshots.map((snapshot) => [snapshot.regionCode, snapshot]));
+  const regions = await regionRepository.find({
+    where: { sidoCode: SEOUL_SIDO_CODE },
+    order: { regionCode: 'ASC' },
+  });
+  const scopedRegions = regions.filter((region) => !targetCode || region.regionCode === targetCode);
+  const pendingRegions = scopedRegions.filter(
+    (region) =>
+      !hasRefreshedCategorySummaries(
+        snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null,
+        refreshId,
+      ),
+  );
+  const targetRegions = pendingRegions.slice(0, limit > 0 ? limit : pendingRegions.length);
+  console.log(
+    `AI summary refresh target_count=${targetRegions.length} skipped_count=${scopedRegions.length - pendingRegions.length}`,
+  );
+
+  const failures: string[] = [];
+  let savedCount = 0;
+  for (let index = 0; index < targetRegions.length; index += SNAPSHOT_FETCH_CONCURRENCY) {
+    const chunk = targetRegions.slice(index, index + SNAPSHOT_FETCH_CONCURRENCY);
+    const results = await Promise.all(
+      chunk.map(async (region) => {
+        const existing = snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null;
+        if (!existing) return false;
+
+        const body = { categories: AI_SUMMARY_CATEGORIES, contract_type: AI_CONTRACT_TYPE };
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          const response = await fetchPostJson(
+            `${aiServerBaseUrl}/regions/${region.regionCode}/analysis-summaries`,
+            body,
+          );
+          const updated = applyCategorySummaries(
+            existing,
+            response,
+            region.regionCode,
+            refreshId,
+            expectedDataVersion,
+          );
+          if (updated) {
+            await snapshotRepository.save({
+              regionCode: region.regionCode,
+              analysisSnapshot: updated,
+            });
+            return true;
+          }
+          console.warn(`AI summary refresh retry: ${region.regionCode} attempt=${attempt}`);
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+        }
+        return false;
+      }),
+    );
+    results.forEach((success, offset) => {
+      if (success) savedCount += 1;
+      else failures.push(chunk[offset].regionCode);
+    });
+    console.log(
+      `AI summary refresh progress: ${Math.min(index + chunk.length, targetRegions.length)}/${targetRegions.length} saved=${savedCount} failed=${failures.length}`,
+    );
+  }
+
+  console.log(`AI summary refresh saved_count=${savedCount} failed_count=${failures.length}`);
+  if (failures.length > 0) {
+    throw new Error(`AI summary refresh incomplete: ${failures.join(',')}`);
   }
 }
 
@@ -411,45 +498,6 @@ async function fetchRegionSnapshot(
   regionCode: string,
   existingSnapshot: RegionSnapshot | null,
 ): Promise<SnapshotPayload> {
-  if (SHOULD_REFRESH_AI_SUMMARY_ONLY) {
-    const feature =
-      existingSnapshot?.featureSnapshot ??
-      (await fetchJson(`${aiServerBaseUrl}/regions/${regionCode}/features`));
-
-    if (!feature) {
-      return {
-        feature: null,
-        comparison: null,
-        percentile: null,
-        housing: null,
-        population: null,
-        recommendation: null,
-        analysis: null,
-      };
-    }
-
-    const aiSummary = await fetchSingleRegionSummary(aiServerBaseUrl, regionCode);
-
-    return {
-      feature,
-      summaryAvailable: aiSummary !== null,
-      comparison: existingSnapshot?.comparisonSnapshot ?? null,
-      percentile: existingSnapshot?.percentileSnapshot ?? null,
-      housing: existingSnapshot?.housingSnapshot ?? null,
-      population: existingSnapshot?.populationSnapshot ?? null,
-      recommendation: existingSnapshot?.recommendationSnapshot ?? null,
-      analysis: buildAnalysisSnapshot(
-        feature,
-        existingSnapshot?.comparisonSnapshot ?? null,
-        existingSnapshot?.percentileSnapshot ?? null,
-        existingSnapshot?.housingSnapshot ?? null,
-        existingSnapshot?.populationSnapshot ?? null,
-        aiSummary,
-        existingSnapshot?.analysisSnapshot ?? null,
-      ),
-    };
-  }
-
   if (SHOULD_REFRESH_HOUSING_ONLY) {
     const feature =
       existingSnapshot?.featureSnapshot ??
@@ -660,6 +708,13 @@ function buildAnalysisSnapshot(
   const summaryDescriptions = buildSummaryDescriptionMap(aiSummary, existingAnalysis);
 
   return {
+    ...(aiSummary === null && existingAnalysis?.ai_summary_refresh_id
+      ? {
+          ai_summary_refresh_id: existingAnalysis.ai_summary_refresh_id,
+          ai_summary_data_version: existingAnalysis.ai_summary_data_version,
+          ai_summary_refreshed_at: existingAnalysis.ai_summary_refreshed_at,
+        }
+      : {}),
     ...Object.fromEntries(
       ANALYSIS_SCORE_CATEGORIES.map((category) => [
         category,
@@ -669,7 +724,9 @@ function buildAnalysisSnapshot(
           comparison,
           percentile,
           summaryDescriptions[category],
-          getAiCategoryMentionedMetrics(aiSummary, category),
+          aiSummary
+            ? getAiCategoryMentionedMetrics(aiSummary, category)
+            : getExistingSummaryMentionedMetrics(existingAnalysis, category),
         ),
       ]),
     ),
@@ -679,7 +736,9 @@ function buildAnalysisSnapshot(
       percentile,
       population,
       summaryDescriptions.demographics,
-      getAiCategoryMentionedMetrics(aiSummary, 'demographics'),
+      aiSummary
+        ? getAiCategoryMentionedMetrics(aiSummary, 'demographics')
+        : getExistingSummaryMentionedMetrics(existingAnalysis, 'demographics'),
     ),
   };
 }
@@ -962,6 +1021,16 @@ function getAiCategoryMentionedMetrics(
       : null;
   if (!item || typeof item !== 'object') return [];
   const metrics = (item as AiCategorySummary).mentioned_metrics;
+  return Array.isArray(metrics)
+    ? metrics.filter((metric): metric is string => typeof metric === 'string')
+    : [];
+}
+
+function getExistingSummaryMentionedMetrics(
+  existingAnalysis: RegionSnapshotJson | null,
+  category: string,
+): string[] {
+  const metrics = getNestedValue(existingAnalysis, [category, 'summary', 'mentioned_metrics']);
   return Array.isArray(metrics)
     ? metrics.filter((metric): metric is string => typeof metric === 'string')
     : [];
