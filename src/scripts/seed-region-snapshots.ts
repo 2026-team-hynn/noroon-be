@@ -5,6 +5,7 @@ import { RegionMapping } from '../region/entities/region-mapping.entity';
 import { RegionSnapshot, RegionSnapshotJson } from '../region/entities/region-snapshot.entity';
 import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Region } from '../region/entities/region.entity';
+import { withoutHousingSummaries } from './region-housing-summary';
 import { buildPopulationSnapshot, PopulationAgeGroup } from './region-population-snapshot';
 
 interface AiFeatureSnapshot extends RegionSnapshotJson {
@@ -67,7 +68,6 @@ const AI_SUMMARY_CATEGORIES = [
   'noise',
   'demographics',
   'traffic',
-  'housing',
 ] as const;
 const AI_CONTRACT_TYPE = 'monthly';
 const SNAPSHOT_FETCH_CONCURRENCY = Number(process.env.REGION_SNAPSHOT_CONCURRENCY ?? 3);
@@ -80,6 +80,8 @@ const SHOULD_REFRESH_AI_SUMMARY_ONLY = process.env.REGION_SNAPSHOT_AI_SUMMARY_ON
 const SHOULD_REFRESH_RECOMMENDATION_ONLY =
   process.env.REGION_SNAPSHOT_RECOMMENDATION_ONLY === 'true';
 const SHOULD_REFRESH_POPULATION_ONLY = process.env.REGION_SNAPSHOT_POPULATION_ONLY === 'true';
+const SHOULD_CLEAR_HOUSING_SUMMARY_ONLY =
+  process.env.REGION_SNAPSHOT_CLEAR_HOUSING_SUMMARY_ONLY === 'true';
 
 dotenv.config();
 
@@ -97,7 +99,7 @@ const AppDataSource = new DataSource({
 async function main(): Promise<void> {
   const aiServerBaseUrl = getAiServerApiBaseUrl();
 
-  if (!SHOULD_REFRESH_POPULATION_ONLY && !aiServerBaseUrl) {
+  if (!SHOULD_REFRESH_POPULATION_ONLY && !SHOULD_CLEAR_HOUSING_SUMMARY_ONLY && !aiServerBaseUrl) {
     throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
   }
 
@@ -109,6 +111,10 @@ async function main(): Promise<void> {
     const snapshotRepository = AppDataSource.getRepository(RegionSnapshot);
     if (SHOULD_REFRESH_POPULATION_ONLY) {
       await backfillPopulationSnapshots(snapshotRepository);
+      return;
+    }
+    if (SHOULD_CLEAR_HOUSING_SUMMARY_ONLY) {
+      await clearStoredHousingSummaries(snapshotRepository);
       return;
     }
     if (!aiServerBaseUrl) throw new Error('AI_SERVER_BASE_URL 환경변수를 설정해주세요.');
@@ -161,6 +167,44 @@ async function main(): Promise<void> {
     console.log('============================');
   } finally {
     await AppDataSource.destroy();
+  }
+}
+
+async function clearStoredHousingSummaries(
+  snapshotRepository: Repository<RegionSnapshot>,
+): Promise<void> {
+  const snapshots = await snapshotRepository.find({
+    select: ['regionCode', 'analysisSnapshot'],
+    order: { regionCode: 'ASC' },
+  });
+  const targetCode = process.env.REGION_SNAPSHOT_REGION_CODE;
+  const targetSnapshots = snapshots.filter(
+    (snapshot) =>
+      snapshot.regionCode.startsWith(SEOUL_SIDO_CODE) &&
+      (!targetCode || snapshot.regionCode === targetCode),
+  );
+  const missing: string[] = [];
+  let savedCount = 0;
+
+  for (const snapshot of targetSnapshots) {
+    if (!snapshot.analysisSnapshot?.housing) {
+      missing.push(snapshot.regionCode);
+      continue;
+    }
+
+    await snapshotRepository.save({
+      regionCode: snapshot.regionCode,
+      analysisSnapshot: withoutHousingSummaries(snapshot.analysisSnapshot),
+    });
+    savedCount += 1;
+    if (savedCount % 100 === 0) {
+      console.log(`housing summary cleanup progress: ${savedCount}/${targetSnapshots.length}`);
+    }
+  }
+
+  console.log(`housing summary cleanup saved_count=${savedCount} missing_count=${missing.length}`);
+  if (targetSnapshots.length === 0 || missing.length > 0) {
+    throw new Error(`housing summary cleanup incomplete: ${missing.join(',') || 'no targets'}`);
   }
 }
 
@@ -350,35 +394,13 @@ async function enrichContractSnapshots(
     if (!payload.recommendation || !jeonse) return false;
     payload.recommendation = { monthly: payload.recommendation, jeonse };
   }
-  const refreshSummary =
-    SHOULD_REFRESH_AI_SUMMARY_ONLY ||
-    (SHOULD_REFRESH_AI_SUMMARY &&
-      !SHOULD_REFRESH_HOUSING_ONLY &&
-      !SHOULD_REFRESH_RECOMMENDATION_ONLY);
-  const jeonseSummary = refreshSummary
-    ? await fetchSingleRegionSummary(aiServerBaseUrl, regionCode, 'jeonse')
-    : null;
-  if (refreshSummary && !jeonseSummary) return false;
   const housingPair = payload.housing ?? existing?.housingSnapshot ?? null;
   const monthlyHousing = (housingPair?.monthly ?? housingPair) as RegionSnapshotJson | null;
   const jeonseHousing = (housingPair?.jeonse ?? null) as RegionSnapshotJson | null;
   if (payload.analysis) {
-    const oldHousing = existing?.analysisSnapshot?.housing as RegionSnapshotJson | undefined;
-    const monthlyDescription =
-      getExistingSummaryDescription(payload.analysis, 'housing') ??
-      getExistingSummaryDescription(existing?.analysisSnapshot ?? null, 'housing');
-    const jeonseDescription =
-      getAiCategorySummaryDescription(jeonseSummary, 'housing') ??
-      toNullableString(getNestedValue(oldHousing ?? null, ['jeonse', 'summary', 'description']));
     payload.analysis.housing = {
-      monthly: buildHousingAnalysis(payload.feature, monthlyHousing, monthlyDescription, 'monthly'),
-      jeonse: buildHousingAnalysis(
-        payload.feature,
-        jeonseHousing,
-        jeonseDescription,
-        'jeonse',
-        getAiCategoryMentionedMetrics(jeonseSummary, 'housing'),
-      ),
+      monthly: buildHousingAnalysis(payload.feature, monthlyHousing, 'monthly'),
+      jeonse: buildHousingAnalysis(payload.feature, jeonseHousing, 'jeonse'),
     };
   }
   return true;
@@ -617,11 +639,10 @@ async function fetchRegionSnapshot(
 async function fetchSingleRegionSummary(
   aiServerBaseUrl: string,
   regionCode: string,
-  contractType: 'jeonse' | 'monthly' = 'monthly',
 ): Promise<RegionSnapshotJson | null> {
   const body = {
-    categories: contractType === 'jeonse' ? ['housing'] : AI_SUMMARY_CATEGORIES,
-    contract_type: contractType,
+    categories: AI_SUMMARY_CATEGORIES,
+    contract_type: AI_CONTRACT_TYPE,
   };
 
   return fetchPostJson(`${aiServerBaseUrl}/regions/${regionCode}/analysis-summaries`, body);
@@ -652,13 +673,7 @@ function buildAnalysisSnapshot(
         ),
       ]),
     ),
-    housing: buildHousingAnalysis(
-      feature,
-      housing,
-      summaryDescriptions.housing,
-      'monthly',
-      getAiCategoryMentionedMetrics(aiSummary, 'housing'),
-    ),
+    housing: buildHousingAnalysis(feature, housing, 'monthly'),
     demographics: buildDemographicsAnalysis(
       feature,
       percentile,
@@ -747,9 +762,7 @@ function getComparisonScore(
 function buildHousingAnalysis(
   feature: RegionSnapshotJson,
   housing: RegionSnapshotJson | null,
-  summaryDescription: string | null,
   contractType: 'jeonse' | 'monthly' = 'monthly',
-  mentionedMetrics: string[] = [],
 ): RegionSnapshotJson {
   const dataPeriodStart = toNullableString(housing?.data_period_start);
   const dataPeriodEnd = toNullableString(housing?.data_period_end);
@@ -805,8 +818,8 @@ function buildHousingAnalysis(
       },
     ],
     summary: {
-      description: summaryDescription,
-      mentioned_metrics: mentionedMetrics,
+      description: null,
+      mentioned_metrics: [],
     },
     housing_cost: {
       contract_type: contractType,
@@ -897,9 +910,7 @@ function buildSummaryDescriptionMap(
     noise:
       getAiCategorySummaryDescription(aiSummary, 'noise') ??
       getExistingSummaryDescription(existingAnalysis, 'noise'),
-    housing:
-      getAiCategorySummaryDescription(aiSummary, 'housing') ??
-      getExistingSummaryDescription(existingAnalysis, 'housing'),
+    housing: null,
     demographics:
       getAiCategorySummaryDescription(aiSummary, 'demographics') ??
       getExistingSummaryDescription(existingAnalysis, 'demographics'),
