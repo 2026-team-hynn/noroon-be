@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -14,6 +15,7 @@ import { RegionSummary } from '../region/entities/region-summary.entity';
 import { Session } from '../sessions/entities/session.entity';
 import { DEFAULT_TARGET_STATION_NAME } from '../stations/default-target-station.constant';
 import { Station } from '../stations/entities/station.entity';
+import { toSupportedStationLines } from '../stations/station-line.util';
 import {
   CreateRecommendationDto,
   RecommendationPriorityCategory,
@@ -28,6 +30,8 @@ import { RecommendationRequestLog } from './entities/recommendation-request-log.
 import { RecommendationResultCache } from './entities/recommendation-result-cache.entity';
 import { ContractType, housingCost, isValidHousingBudget } from '../common/housing-contract';
 import { selectContractSnapshot } from '../common/contract-snapshot';
+import { createResultExpiration, isResultExpired } from '../common/result-expiration';
+import { TargetStationInfo } from '../common/target-station.dto';
 
 interface RecommendationPayload extends RecommendationResultResponseDto {
   weights: Record<RecommendationPriorityCategory, number>;
@@ -261,10 +265,12 @@ export class RecommendationsService {
     const requestId = randomUUID();
     const persona = this.buildPersona(body.priority_categories);
     const dataVersion = candidates[0]?.featureVersion ?? null;
+    const expiresAt = createResultExpiration();
     const payload: RecommendationPayload = {
       request_id: requestId,
       contract_type: onboarding.contractType,
-      session_id: body.session_id,
+      target_station: this.toTargetStationInfo(targetStation),
+      expires_at: expiresAt.toISOString(),
       persona_type: persona.persona_type,
       persona_title: persona.persona_title,
       persona_animal: persona.persona_animal,
@@ -293,12 +299,14 @@ export class RecommendationsService {
       resultPayload: payload as unknown as Record<string, unknown>,
       featureVersion: dataVersion,
       modelVersion: SCORING_VERSION,
-      expiresAt: null,
+      expiresAt,
     });
 
     return {
       request_id: payload.request_id,
       contract_type: payload.contract_type,
+      target_station: payload.target_station,
+      expires_at: payload.expires_at,
       persona_type: payload.persona_type,
       persona_title: payload.persona_title,
       persona_animal: payload.persona_animal,
@@ -321,18 +329,40 @@ export class RecommendationsService {
       });
     }
 
+    if (isResultExpired(cache.expiresAt)) {
+      throw new GoneException({
+        error: {
+          code: 'RECOMMENDATION_EXPIRED',
+          message: '추천 결과 공유 링크가 만료되었습니다.',
+        },
+      });
+    }
+
     const payload = cache.resultPayload as unknown as RecommendationPayload;
 
     return {
       request_id: payload.request_id,
       contract_type: payload.contract_type,
-      session_id: payload.session_id,
+      target_station: payload.target_station ?? null,
+      expires_at: payload.expires_at ?? cache.expiresAt?.toISOString() ?? null,
       persona_type: payload.persona_type,
       persona_title: payload.persona_title,
       persona_animal: payload.persona_animal,
       persona_description: payload.persona_description,
       priority_categories: payload.priority_categories,
       recommendations: payload.recommendations,
+    };
+  }
+
+  private toTargetStationInfo(station: Station | null): TargetStationInfo | null {
+    if (!station) {
+      return null;
+    }
+
+    return {
+      station_id: station.stationId,
+      station_name: station.stationName,
+      lines: toSupportedStationLines(station.lines ?? []),
     };
   }
 

@@ -1,6 +1,7 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { ContractType, HousingCost } from '../../common/housing-contract';
 import { HousingCostDto } from '../../common/housing-cost.dto';
+import { TargetStationDto, TargetStationInfo } from '../../common/target-station.dto';
 
 export class CreateComparisonResponseDto {
   @ApiProperty({
@@ -8,6 +9,13 @@ export class CreateComparisonResponseDto {
     description: '비교 결과 ID',
   })
   comparison_id: string;
+
+  @ApiPropertyOptional({
+    example: '2026-11-09T12:00:00.000Z',
+    nullable: true,
+    description: '결과 조회 및 공유 링크 만료 시각',
+  })
+  expires_at: string | null;
 }
 
 export class ComparisonScoresResponseDto {
@@ -98,6 +106,20 @@ export class ComparisonResultResponseDto {
 
   @ApiProperty({ enum: ['jeonse', 'monthly'] })
   contract_type: ContractType;
+
+  @ApiPropertyOptional({
+    type: TargetStationDto,
+    nullable: true,
+    description: '비교 생성 당시 기준 지하철역',
+  })
+  target_station: TargetStationInfo | null;
+
+  @ApiPropertyOptional({
+    example: '2026-11-09T12:00:00.000Z',
+    nullable: true,
+    description: '결과 조회 및 공유 링크 만료 시각',
+  })
+  expires_at: string | null;
 
   @ApiProperty({ type: [ComparisonRegionResponseDto], description: '비교 지역 목록' })
   regions: ComparisonRegionResponseDto[];

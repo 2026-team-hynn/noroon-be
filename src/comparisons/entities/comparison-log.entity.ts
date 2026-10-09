@@ -34,6 +34,12 @@ export class ComparisonLog {
   @Column({ name: 'ai_summary', type: 'text', nullable: true })
   aiSummary: string | null;
 
+  @Column({ name: 'result_payload', type: 'json', nullable: true })
+  resultPayload: Record<string, unknown> | null;
+
+  @Column({ name: 'expires_at', type: 'timestamp', nullable: true })
+  expiresAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

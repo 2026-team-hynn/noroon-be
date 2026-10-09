@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { In, Repository } from 'typeorm';
@@ -23,6 +23,8 @@ import { CreateComparisonDto } from './dto/create-comparison.dto';
 import { ComparisonLog } from './entities/comparison-log.entity';
 import { ContractType, housingCost, resolveContractType } from '../common/housing-contract';
 import { selectContractSnapshot } from '../common/contract-snapshot';
+import { createResultExpiration, isResultExpired } from '../common/result-expiration';
+import { TargetStationInfo } from '../common/target-station.dto';
 
 const SEOUL_SIDO_CODE = '11';
 const COMPARISON_SCORING_VERSION = 'be-comparison-v1';
@@ -71,6 +73,15 @@ interface AiSummaryResponse {
   summary: string;
   mentioned_metrics?: string[];
   data_warning?: boolean;
+}
+
+interface ComparisonResultSource {
+  comparisonId: string;
+  sessionId: string | null;
+  contractType: ContractType;
+  regionCodes: string[];
+  aiSummary: string | null;
+  expiresAt: Date | null;
 }
 
 @Injectable()
@@ -134,6 +145,19 @@ export class ComparisonsService {
     const comparisonId = randomUUID();
     const firstSummary = summaries[0] ?? null;
     const aiSummary = await this.findAiSummary(regionCodes, contractType);
+    const expiresAt = createResultExpiration();
+    const resultPayload = await this.buildComparisonResult(
+      {
+        comparisonId,
+        sessionId: body.session_id ?? null,
+        contractType,
+        regionCodes,
+        aiSummary,
+        expiresAt,
+      },
+      regions,
+      summaries,
+    );
 
     await this.comparisonLogRepository.save({
       comparisonId,
@@ -143,10 +167,13 @@ export class ComparisonsService {
       featureVersion: firstSummary?.featureVersion ?? null,
       modelVersion: firstSummary?.modelVersion ?? COMPARISON_SCORING_VERSION,
       aiSummary,
+      resultPayload: resultPayload as unknown as Record<string, unknown>,
+      expiresAt,
     });
 
     return {
       comparison_id: comparisonId,
+      expires_at: expiresAt.toISOString(),
     };
   }
 
@@ -164,14 +191,42 @@ export class ComparisonsService {
       });
     }
 
-    const [regions, summaries, targetStation, aiFeatures, aiHousingVisualizations] =
+    if (isResultExpired(comparison.expiresAt)) {
+      throw new GoneException({
+        error: {
+          code: 'COMPARISON_EXPIRED',
+          message: '비교 결과 공유 링크가 만료되었습니다.',
+        },
+      });
+    }
+
+    if (comparison.resultPayload) {
+      return comparison.resultPayload as unknown as ComparisonResultResponseDto;
+    }
+
+    return this.buildComparisonResult(comparison);
+  }
+
+  private async buildComparisonResult(
+    comparison: ComparisonResultSource,
+    preloadedRegions?: Region[],
+    preloadedSummaries?: RegionSummary[],
+  ): Promise<ComparisonResultResponseDto> {
+    const regionAndSummaryPromise =
+      preloadedRegions && preloadedSummaries
+        ? Promise.resolve([preloadedRegions, preloadedSummaries] as const)
+        : Promise.all([
+            this.findRegions(comparison.regionCodes),
+            this.regionSummaryRepository.find({
+              where: {
+                regionCode: In(comparison.regionCodes),
+              },
+            }),
+          ]);
+
+    const [[regions, summaries], targetStation, aiFeatures, aiHousingVisualizations] =
       await Promise.all([
-        this.findRegions(comparison.regionCodes),
-        this.regionSummaryRepository.find({
-          where: {
-            regionCode: In(comparison.regionCodes),
-          },
-        }),
+        regionAndSummaryPromise,
         this.findTargetStation(comparison.sessionId),
         this.findAiFeatureMap(comparison.regionCodes),
         this.findAiHousingVisualizationMap(comparison.regionCodes, comparison.contractType),
@@ -205,9 +260,23 @@ export class ComparisonsService {
     return {
       comparison_id: comparison.comparisonId,
       contract_type: comparison.contractType,
+      target_station: this.toTargetStationInfo(targetStation),
+      expires_at: comparison.expiresAt?.toISOString() ?? null,
       regions: responseRegions,
       category_top_regions: this.findCategoryTopRegions(responseRegions),
       ai_summary: comparison.aiSummary ?? this.buildComparisonSummary(responseRegions),
+    };
+  }
+
+  private toTargetStationInfo(station: Station | null): TargetStationInfo | null {
+    if (!station) {
+      return null;
+    }
+
+    return {
+      station_id: station.stationId,
+      station_name: station.stationName,
+      lines: toSupportedStationLines(station.lines ?? []),
     };
   }
 

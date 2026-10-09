@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
@@ -46,9 +46,11 @@ describe('ComparisonsService', () => {
     stationRepository = {
       findOne: jest.fn(),
     };
+    stationRepository.findOne.mockResolvedValue(null);
     stationRegionMappingRepository = {
       find: jest.fn(),
     };
+    stationRegionMappingRepository.find.mockResolvedValue([]);
 
     service = new ComparisonsService(
       comparisonLogRepository as unknown as Repository<ComparisonLog>,
@@ -82,6 +84,7 @@ describe('ComparisonsService', () => {
     });
 
     expect(response.comparison_id).toEqual(expect.any(String));
+    expect(response.expires_at).toEqual(expect.any(String));
     expect(comparisonLogRepository.save).toHaveBeenCalledWith(
       expect.objectContaining({
         comparisonId: response.comparison_id,
@@ -89,6 +92,11 @@ describe('ComparisonsService', () => {
         regionCodes: ['1130510100', '1129013300'],
         featureVersion: '2026.06',
         modelVersion: 'model-v1',
+        resultPayload: expect.objectContaining({
+          comparison_id: response.comparison_id,
+          expires_at: response.expires_at,
+        }),
+        expiresAt: expect.any(Date),
       }),
     );
   });
@@ -217,6 +225,47 @@ describe('ComparisonsService', () => {
       ],
     });
     expect(response.ai_summary).toContain('수유동, 장위동을 비교했어요.');
+  });
+
+  it('returns the stored comparison snapshot without rebuilding it', async () => {
+    const payload = {
+      comparison_id: '550e8400-e29b-41d4-a716-446655440002',
+      contract_type: 'monthly',
+      target_station: {
+        station_id: 'station_222',
+        station_name: '강남역',
+        lines: ['2'],
+      },
+      expires_at: '2099-11-09T00:00:00.000Z',
+      regions: [],
+      category_top_regions: {
+        traffic: null,
+        convenience: null,
+        safety: null,
+        noise: null,
+      },
+      ai_summary: null,
+    };
+    comparisonLogRepository.findOne.mockResolvedValue({
+      resultPayload: payload,
+      expiresAt: new Date('2099-11-09T00:00:00.000Z'),
+    } as ComparisonLog);
+
+    await expect(
+      service.findComparisonResult('550e8400-e29b-41d4-a716-446655440002'),
+    ).resolves.toEqual(payload);
+    expect(regionRepository.find).not.toHaveBeenCalled();
+  });
+
+  it('throws COMPARISON_EXPIRED for an expired shared result', async () => {
+    comparisonLogRepository.findOne.mockResolvedValue({
+      expiresAt: new Date('2026-01-01T00:00:00.000Z'),
+      resultPayload: {},
+    } as ComparisonLog);
+
+    await expect(
+      service.findComparisonResult('550e8400-e29b-41d4-a716-446655440002'),
+    ).rejects.toThrow(GoneException);
   });
 
   it('uses Gangnam station as commute fallback when onboarding target station is null', async () => {

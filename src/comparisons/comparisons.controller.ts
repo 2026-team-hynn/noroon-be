@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiGoneResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -65,7 +66,11 @@ export class ComparisonsController {
   }
 
   @Get(':comparison_id')
-  @ApiOperation({ summary: '지역 비교 결과 조회' })
+  @ApiOperation({
+    summary: '지역 비교 결과 조회',
+    description:
+      '세션 없이 comparison_id로 생성 당시 저장된 비교 결과를 조회합니다. 조회 과정에서 새 비교 결과를 생성하지 않습니다.',
+  })
   @ApiOkResponse({
     description: '지역 비교 결과 조회 성공',
     type: ComparisonResultResponseDto,
@@ -73,6 +78,10 @@ export class ComparisonsController {
   @ApiNotFoundResponse({
     description: '비교 결과 없음',
     schema: errorResponseSchema('COMPARISON_NOT_FOUND', '비교 결과를 찾을 수 없습니다.'),
+  })
+  @ApiGoneResponse({
+    description: '비교 결과 공유 링크 만료',
+    schema: errorResponseSchema('COMPARISON_EXPIRED', '비교 결과 공유 링크가 만료되었습니다.'),
   })
   findComparisonResult(@Param() param: ComparisonIdParamDto): Promise<ComparisonResultResponseDto> {
     return this.comparisonsService.findComparisonResult(param.comparison_id);

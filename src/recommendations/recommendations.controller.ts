@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiGoneResponse,
   ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -72,7 +73,11 @@ export class RecommendationsController {
   }
 
   @Get(':request_id')
-  @ApiOperation({ summary: '추천 결과 조회' })
+  @ApiOperation({
+    summary: '추천 결과 조회',
+    description:
+      '세션 없이 request_id로 저장된 추천 결과를 조회합니다. 조회 과정에서 새 추천 결과를 생성하지 않습니다.',
+  })
   @ApiOkResponse({
     description: '추천 결과 조회 성공',
     type: RecommendationResultResponseDto,
@@ -80,6 +85,13 @@ export class RecommendationsController {
   @ApiNotFoundResponse({
     description: '추천 결과 없음',
     schema: errorResponseSchema('RECOMMENDATION_NOT_FOUND', '추천 결과를 찾을 수 없습니다.'),
+  })
+  @ApiGoneResponse({
+    description: '추천 결과 공유 링크 만료',
+    schema: errorResponseSchema(
+      'RECOMMENDATION_EXPIRED',
+      '추천 결과 공유 링크가 만료되었습니다.',
+    ),
   })
   findRecommendationResult(
     @Param() param: RecommendationRequestIdParamDto,

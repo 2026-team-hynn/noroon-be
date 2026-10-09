@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RecommendationPriorityCategory } from './create-recommendation.dto';
 import type { ContractType, HousingCost } from '../../common/housing-contract';
 import { HousingCostDto } from '../../common/housing-cost.dto';
+import { TargetStationDto, TargetStationInfo } from '../../common/target-station.dto';
 
 export class RecommendationCategoryScoresDto {
   @ApiProperty({ example: 77, description: '교통 점수' })
@@ -71,6 +72,20 @@ export class CreateRecommendationResponseDto {
   @ApiProperty({ enum: ['jeonse', 'monthly'] })
   contract_type: ContractType;
 
+  @ApiPropertyOptional({
+    type: TargetStationDto,
+    nullable: true,
+    description: '추천 생성 당시 기준 지하철역',
+  })
+  target_station: TargetStationInfo | null;
+
+  @ApiPropertyOptional({
+    example: '2026-11-09T12:00:00.000Z',
+    description: '결과 조회 및 공유 링크 만료 시각',
+    nullable: true,
+  })
+  expires_at: string | null;
+
   @ApiProperty({
     example: '파도가 잔잔한 해변을 찾는 바다거북',
     description: '추천 persona 유형 전체 문구',
@@ -104,12 +119,6 @@ export class CreateRecommendationResponseDto {
 }
 
 export class RecommendationResultResponseDto extends CreateRecommendationResponseDto {
-  @ApiProperty({
-    example: '550e8400-e29b-41d4-a716-446655440000',
-    description: '비로그인 사용자 세션 ID',
-  })
-  session_id: string;
-
   @ApiProperty({
     example: ['traffic', 'convenience', 'safety', 'noise'],
     description: '사용자가 정렬한 중요도 순서',

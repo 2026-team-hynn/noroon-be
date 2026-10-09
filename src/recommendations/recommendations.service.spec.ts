@@ -1,4 +1,4 @@
-import { InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { GoneException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
@@ -157,6 +157,12 @@ describe('RecommendationsService', () => {
 
     expect(response.request_id).toEqual(expect.any(String));
     expect(response).toMatchObject({
+      target_station: {
+        station_id: 'station_222',
+        station_name: '강남역',
+        lines: [],
+      },
+      expires_at: expect.any(String),
       persona_type: '멀리까지 내다보며 움직이는 기린',
       persona_title: '멀리까지 내다보며 움직이는',
       persona_animal: '기린',
@@ -305,7 +311,29 @@ describe('RecommendationsService', () => {
 
     await expect(
       service.findRecommendationResult('550e8400-e29b-41d4-a716-446655440001'),
-    ).resolves.toEqual(payload);
+    ).resolves.toEqual({
+      request_id: payload.request_id,
+      contract_type: payload.contract_type,
+      target_station: null,
+      expires_at: null,
+      persona_type: payload.persona_type,
+      persona_title: payload.persona_title,
+      persona_animal: payload.persona_animal,
+      persona_description: payload.persona_description,
+      priority_categories: payload.priority_categories,
+      recommendations: payload.recommendations,
+    });
+  });
+
+  it('throws RECOMMENDATION_EXPIRED for an expired shared result', async () => {
+    recommendationResultCacheRepository.findOne.mockResolvedValue({
+      expiresAt: new Date('2026-01-01T00:00:00.000Z'),
+      resultPayload: {},
+    } as RecommendationResultCache);
+
+    await expect(
+      service.findRecommendationResult('550e8400-e29b-41d4-a716-446655440001'),
+    ).rejects.toThrow(GoneException);
   });
 
   it('creates recommendation results from snapshot features when summary data is empty', async () => {
