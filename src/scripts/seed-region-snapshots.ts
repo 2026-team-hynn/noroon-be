@@ -106,14 +106,30 @@ async function main(): Promise<void> {
     const summaryRepository = AppDataSource.getRepository(RegionSummary);
     const snapshotRepository = AppDataSource.getRepository(RegionSnapshot);
     const targetRegionCode = process.env.REGION_SNAPSHOT_REGION_CODE;
+    const skipFeatureVersion = process.env.REGION_SNAPSHOT_SKIP_FEATURE_VERSION;
     const limit = Number(process.env.REGION_SNAPSHOT_LIMIT ?? 0);
+    const completedRegionCodes = skipFeatureVersion
+      ? new Set(
+          (
+            await snapshotRepository.find({
+              where: { featureVersion: skipFeatureVersion },
+              select: { regionCode: true },
+            })
+          ).map((snapshot) => snapshot.regionCode),
+        )
+      : new Set<string>();
     const regions = await regionRepository.find({
       where: { sidoCode: SEOUL_SIDO_CODE },
       order: { regionCode: 'ASC' },
     });
     const targetRegions = regions
-      .filter((region) => !targetRegionCode || region.regionCode === targetRegionCode)
+      .filter(
+        (region) =>
+          (!targetRegionCode || region.regionCode === targetRegionCode) &&
+          !completedRegionCodes.has(region.regionCode),
+      )
       .slice(0, limit > 0 ? limit : regions.length);
+    console.log(`region snapshot skipped_count=${completedRegionCodes.size}`);
     let savedCount = 0;
     let failedCount = 0;
 
@@ -161,7 +177,10 @@ async function saveRegionSnapshot(
   });
   const payload = await fetchRegionSnapshot(aiServerBaseUrl, region.regionCode, existingSnapshot);
 
-  if (payload.summaryAvailable === false) return false;
+  if (payload.summaryAvailable === false) {
+    console.warn(`region snapshot skipped: ${region.regionCode} monthly summary unavailable`);
+    return false;
+  }
 
   if (!SHOULD_REFRESH_FEATURE_ONLY && !SHOULD_REFRESH_DETAIL_ONLY) {
     const complete = await enrichContractSnapshots(
@@ -170,7 +189,10 @@ async function saveRegionSnapshot(
       payload,
       existingSnapshot,
     );
-    if (!complete) return false;
+    if (!complete) {
+      console.warn(`region snapshot skipped: ${region.regionCode} contract data unavailable`);
+      return false;
+    }
   }
 
   if (!payload.feature) {
@@ -947,9 +969,7 @@ async function fetchJson(url: string): Promise<RegionSnapshotJson | null> {
       signal: controller.signal,
     });
 
-    if (!response.ok) {
-      return null;
-    }
+    if (!response.ok) return null;
 
     return (await response.json()) as RegionSnapshotJson;
   } catch {
@@ -977,11 +997,17 @@ async function fetchPostJson(
     });
 
     if (!response.ok) {
+      console.warn(
+        `region summary request failed: ${new URL(url).pathname} contract=${String(body.contract_type)} status=${response.status}`,
+      );
       return null;
     }
 
     return (await response.json()) as RegionSnapshotJson;
-  } catch {
+  } catch (error) {
+    console.warn(
+      `region summary request failed: ${new URL(url).pathname} contract=${String(body.contract_type)} error=${error instanceof Error ? error.name : String(error)}`,
+    );
     return null;
   } finally {
     clearTimeout(timeout);
