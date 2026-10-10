@@ -92,7 +92,7 @@ interface Persona {
 }
 
 const SEOUL_SIDO_CODE = '11';
-const RECOMMENDATION_LIMIT = 10;
+const RECOMMENDATION_LIMIT = 5;
 const SCORING_VERSION = 'be-onboarding-priority-v2';
 const PERSONA_MAP: Record<string, Persona> = {
   'noise:safety': {
@@ -311,7 +311,7 @@ export class RecommendationsService {
       persona_title: payload.persona_title,
       persona_animal: payload.persona_animal,
       persona_description: payload.persona_description,
-      recommendations: payload.recommendations,
+      recommendations: payload.recommendations.slice(0, RECOMMENDATION_LIMIT),
     };
   }
 
@@ -350,7 +350,7 @@ export class RecommendationsService {
       persona_animal: payload.persona_animal,
       persona_description: payload.persona_description,
       priority_categories: payload.priority_categories,
-      recommendations: payload.recommendations,
+      recommendations: payload.recommendations.slice(0, RECOMMENDATION_LIMIT),
     };
   }
 

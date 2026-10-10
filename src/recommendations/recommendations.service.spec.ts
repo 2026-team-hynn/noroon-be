@@ -293,7 +293,69 @@ describe('RecommendationsService', () => {
     ]);
   });
 
+  it('returns and caches only the top five recommendation results', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: null,
+      targetStationId: null,
+      maxCommuteMinutes: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue(null);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue(
+      Array.from({ length: 6 }, (_, index) =>
+        createSnapshot({
+          regionCode: `1111010${String(index + 1).padStart(3, '0')}`,
+          regionName: `테스트동${index + 1}`,
+          sigunguName: '종로구',
+          centerLat: '37.5000000',
+          centerLng: '127.0000000',
+          trafficScore: 100 - index,
+          convenienceScore: 100 - index,
+          safetyScore: 100 - index,
+          noiseScore: 100 - index,
+          baseScore: 100 - index,
+          rowhouseRent: 100,
+        }),
+      ),
+    );
+
+    const response = await service.createRecommendation({
+      session_id: '550e8400-e29b-41d4-a716-446655440000',
+      priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+    });
+
+    expect(response.recommendations).toHaveLength(5);
+    expect(response.recommendations.map(({ rank }) => rank)).toEqual([1, 2, 3, 4, 5]);
+    expect(recommendationRequestLogRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resultRegionCodes: [
+          '1111010001',
+          '1111010002',
+          '1111010003',
+          '1111010004',
+          '1111010005',
+        ],
+      }),
+    );
+    expect(recommendationResultCacheRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resultPayload: expect.objectContaining({
+          recommendations: expect.any(Array),
+        }),
+      }),
+    );
+    const savedPayload = recommendationResultCacheRepository.save.mock.calls[0][0]
+      .resultPayload as { recommendations: unknown[] };
+    expect(savedPayload.recommendations).toHaveLength(5);
+  });
+
   it('finds cached recommendation result', async () => {
+    const cachedRecommendations = Array.from({ length: 6 }, (_, index) => ({
+      rank: index + 1,
+      region_code: `1111010${String(index + 1).padStart(3, '0')}`,
+    }));
     const payload = {
       request_id: '550e8400-e29b-41d4-a716-446655440001',
       contract_type: 'monthly',
@@ -303,7 +365,7 @@ describe('RecommendationsService', () => {
       persona_animal: '여우',
       persona_description: '생활 편의시설과 교통 접근성을 빠르게 비교해 최적의 동네를 찾아요.',
       priority_categories: ['traffic'],
-      recommendations: [],
+      recommendations: cachedRecommendations,
     };
     recommendationResultCacheRepository.findOne.mockResolvedValue({
       resultPayload: payload,
@@ -321,7 +383,7 @@ describe('RecommendationsService', () => {
       persona_animal: payload.persona_animal,
       persona_description: payload.persona_description,
       priority_categories: payload.priority_categories,
-      recommendations: payload.recommendations,
+      recommendations: cachedRecommendations.slice(0, 5),
     });
   });
 

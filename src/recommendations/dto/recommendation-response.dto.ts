@@ -112,7 +112,7 @@ export class CreateRecommendationResponseDto {
   persona_description: string;
 
   @ApiProperty({
-    description: '추천 지역 목록',
+    description: '매칭 점수 순 상위 5개 추천 지역 목록',
     type: [RecommendationItemResponseDto],
   })
   recommendations: RecommendationItemResponseDto[];
