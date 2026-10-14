@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -239,8 +240,20 @@ export class RecommendationsService {
     const targetStation = await this.findTargetStation(onboarding);
     const weights = this.toPriorityWeights(body.priority_categories);
     const summaryMap = new Map(summaries.map((summary) => [summary.regionCode, summary.summary]));
+    const snapshotCandidates = await this.findSnapshotRecommendationCandidates(
+      summaryMap,
+      onboarding.contractType,
+    );
+    if (snapshotCandidates.length === 0) {
+      throw new InternalServerErrorException({
+        error: {
+          code: 'RECOMMENDATION_FAILED',
+          message: '추천 생성에 실패했습니다.',
+        },
+      });
+    }
     const candidates = this.filterCandidatesByOnboarding(
-      await this.findSnapshotRecommendationCandidates(summaryMap, onboarding.contractType),
+      snapshotCandidates,
       onboarding,
       targetStation,
     );
@@ -465,22 +478,41 @@ export class RecommendationsService {
   ): RecommendationCandidate[] {
     const budget =
       onboarding?.housingBudget === null || !onboarding ? null : Number(onboarding.housingBudget);
+    const maxCommuteMinutes = onboarding?.maxCommuteMinutes;
+    let filteredCandidates = candidates;
 
-    return candidates.filter((candidate) => {
-      if (budget !== null && (candidate.housingValue === null || candidate.housingValue > budget)) {
-        return false;
+    if (budget !== null) {
+      filteredCandidates = filteredCandidates.filter(
+        (candidate) => candidate.housingValue !== null && candidate.housingValue <= budget,
+      );
+
+      if (filteredCandidates.length === 0) {
+        throw new UnprocessableEntityException({
+          error: {
+            code: 'NO_REGION_WITHIN_HOUSING_BUDGET',
+            message: '설정한 주거비 예산에 맞는 지역이 없습니다.',
+          },
+        });
       }
+    }
 
-      if (onboarding?.maxCommuteMinutes !== null && onboarding?.maxCommuteMinutes !== undefined) {
+    if (maxCommuteMinutes !== null && maxCommuteMinutes !== undefined) {
+      filteredCandidates = filteredCandidates.filter((candidate) => {
         const commuteMinutes = this.calculateCommuteMinutes(candidate.region, targetStation);
+        return commuteMinutes !== null && commuteMinutes <= maxCommuteMinutes;
+      });
 
-        if (commuteMinutes === null || commuteMinutes > onboarding.maxCommuteMinutes) {
-          return false;
-        }
+      if (filteredCandidates.length === 0) {
+        throw new UnprocessableEntityException({
+          error: {
+            code: 'NO_REGION_WITHIN_COMMUTE_TIME',
+            message: '설정한 최대 소요시간에 맞는 지역이 없습니다.',
+          },
+        });
       }
+    }
 
-      return true;
-    });
+    return filteredCandidates;
   }
 
   private findHousingValues(housing: AiHousingVisualizationResponse | null | undefined): number[] {

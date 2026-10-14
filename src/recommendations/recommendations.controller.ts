@@ -18,6 +18,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { errorResponseSchema } from '../common/swagger/error-response.schema';
 import { CreateRecommendationDto } from './dto/create-recommendation.dto';
@@ -61,6 +62,21 @@ export class RecommendationsController {
   @ApiNotFoundResponse({
     description: '세션 정보 없음',
     schema: errorResponseSchema('SESSION_NOT_FOUND', '온보딩 정보를 찾을 수 없습니다.'),
+  })
+  @ApiUnprocessableEntityResponse({
+    description: '온보딩 조건에 맞는 추천 지역 없음',
+    schema: {
+      oneOf: [
+        errorResponseSchema(
+          'NO_REGION_WITHIN_HOUSING_BUDGET',
+          '설정한 주거비 예산에 맞는 지역이 없습니다.',
+        ),
+        errorResponseSchema(
+          'NO_REGION_WITHIN_COMMUTE_TIME',
+          '설정한 최대 소요시간에 맞는 지역이 없습니다.',
+        ),
+      ],
+    },
   })
   @ApiInternalServerErrorResponse({
     description: '추천 생성 실패',

@@ -1,4 +1,9 @@
-import { GoneException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  GoneException,
+  InternalServerErrorException,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { Onboarding } from '../onboarding/entities/onboarding.entity';
 import { Region } from '../region/entities/region.entity';
@@ -535,6 +540,95 @@ describe('RecommendationsService', () => {
         commute_minutes: 12,
       }),
     ]);
+  });
+
+  it('throws a distinct error when no region fits the housing budget', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: 10,
+      targetStationId: null,
+      maxCommuteMinutes: null,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue(null);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1111010200',
+        regionName: '신교동',
+        sigunguName: '종로구',
+        centerLat: '37.5000000',
+        centerLng: '127.0000000',
+        trafficScore: 90,
+        convenienceScore: 80,
+        safetyScore: 70,
+        noiseScore: 60,
+        baseScore: 75,
+        rowhouseRent: 100,
+      }),
+    ]);
+
+    const error = await service
+      .createRecommendation({
+        session_id: '550e8400-e29b-41d4-a716-446655440000',
+        priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnprocessableEntityException);
+    expect((error as UnprocessableEntityException).getResponse()).toEqual({
+      error: {
+        code: 'NO_REGION_WITHIN_HOUSING_BUDGET',
+        message: '설정한 주거비 예산에 맞는 지역이 없습니다.',
+      },
+    });
+  });
+
+  it('throws a distinct error when no region fits the maximum commute time', async () => {
+    sessionRepository.exists.mockResolvedValue(true);
+    onboardingRepository.findOne.mockResolvedValue({
+      contractType: 'monthly',
+      housingBudget: 1000,
+      targetStationId: 'station_222',
+      maxCommuteMinutes: 5,
+    } as Onboarding);
+    stationRepository.findOne.mockResolvedValue({
+      stationId: 'station_222',
+      stationName: '강남역',
+      lat: '37.5000000',
+      lng: '127.0000000',
+    } as Station);
+    regionSummaryRepository.find.mockResolvedValue([]);
+    regionSnapshotRepository.find.mockResolvedValue([
+      createSnapshot({
+        regionCode: '1111010200',
+        regionName: '신교동',
+        sigunguName: '종로구',
+        centerLat: '37.5000000',
+        centerLng: '127.0000000',
+        trafficScore: 90,
+        convenienceScore: 80,
+        safetyScore: 70,
+        noiseScore: 60,
+        baseScore: 75,
+        rowhouseRent: 100,
+      }),
+    ]);
+
+    const error = await service
+      .createRecommendation({
+        session_id: '550e8400-e29b-41d4-a716-446655440000',
+        priority_categories: ['traffic', 'convenience', 'safety', 'noise'],
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnprocessableEntityException);
+    expect((error as UnprocessableEntityException).getResponse()).toEqual({
+      error: {
+        code: 'NO_REGION_WITHIN_COMMUTE_TIME',
+        message: '설정한 최대 소요시간에 맞는 지역이 없습니다.',
+      },
+    });
   });
 
   it('throws SESSION_NOT_FOUND when session does not exist', async () => {
