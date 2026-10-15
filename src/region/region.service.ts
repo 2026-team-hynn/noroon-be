@@ -109,6 +109,7 @@ interface AiRegionRecommendationsResponse {
   recommendations: {
     score?: AiRegionRecommendationItem[];
     housing?: AiRegionRecommendationItem[];
+    traffic?: AiRegionRecommendationItem[];
     commute_bus?: AiRegionRecommendationItem[];
   };
 }
@@ -1147,7 +1148,9 @@ export class RegionService {
         true,
       ),
       this.toSimilarRegionItems(
-        recommendations.recommendations.commute_bus ?? [],
+        recommendations.recommendations.traffic ??
+          recommendations.recommendations.commute_bus ??
+          [],
         targetStation,
         contractType,
       ),

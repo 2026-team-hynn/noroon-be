@@ -440,6 +440,17 @@ describe('RegionService', () => {
             ],
             housing: [],
             commute_bus: [],
+            traffic: [
+              {
+                region_code: '1111010400',
+                region_name: 'traffic recommendation',
+                sigungu_code: '11110',
+                rank: 1,
+                base_score: 85,
+                comparison_value: 72,
+                difference: 3,
+              },
+            ],
           },
         },
       } as RegionSnapshot)
@@ -516,6 +527,7 @@ describe('RegionService', () => {
             },
           },
         ],
+        traffic: [{ region_code: '1111010400', region_name: 'traffic recommendation' }],
       },
     });
     expect(regionSnapshotRepository.findOne).toHaveBeenCalled();

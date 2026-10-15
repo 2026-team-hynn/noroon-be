@@ -39,7 +39,8 @@ export function applyCategorySummaries(
     !analysis ||
     !response ||
     response.region_code !== regionCode ||
-    response.contract_type !== 'monthly' ||
+    (response.contract_type !== undefined && response.contract_type !== 'monthly') ||
+    (response.summary_version !== undefined && response.summary_version !== refreshId) ||
     response.data_version !== expectedDataVersion ||
     !response.summaries ||
     typeof response.summaries !== 'object' ||

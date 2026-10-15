@@ -219,7 +219,7 @@ async function refreshAiCategorySummaries(
     const existing = snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null;
     if (!existing) return false;
 
-    const body = { categories: AI_SUMMARY_CATEGORIES, contract_type: AI_CONTRACT_TYPE };
+    const body = { categories: AI_SUMMARY_CATEGORIES };
     for (let attempt = 1; attempt <= retryCount; attempt += 1) {
       const response = await fetchPostJson(
         `${aiServerBaseUrl}/regions/${region.regionCode}/analysis-summaries`,
@@ -706,7 +706,6 @@ async function fetchSingleRegionSummary(
 ): Promise<RegionSnapshotJson | null> {
   const body = {
     categories: AI_SUMMARY_CATEGORIES,
-    contract_type: AI_CONTRACT_TYPE,
   };
 
   return fetchPostJson(`${aiServerBaseUrl}/regions/${regionCode}/analysis-summaries`, body);

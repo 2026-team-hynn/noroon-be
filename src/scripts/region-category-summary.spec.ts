@@ -19,7 +19,7 @@ describe('applyCategorySummaries', () => {
   };
   const response = {
     region_code: '1141010300',
-    contract_type: 'monthly',
+    summary_version: 'summary-rules-v1',
     data_version: '2026.10-percentile-v3',
     summaries: Object.fromEntries(
       AI_SUMMARY_CATEGORIES.map((category) => [
@@ -38,7 +38,7 @@ describe('applyCategorySummaries', () => {
       analysis,
       response,
       '1141010300',
-      '2026-10-09-rag-v2',
+      'summary-rules-v1',
       '2026.10-percentile-v3',
     );
 
@@ -51,7 +51,7 @@ describe('applyCategorySummaries', () => {
         data_warning: false,
       },
     });
-    expect(hasRefreshedCategorySummaries(updated, '2026-10-09-rag-v2')).toBe(true);
+    expect(hasRefreshedCategorySummaries(updated, 'summary-rules-v1')).toBe(true);
     expect(analysis.traffic).toEqual({
       score: 50,
       summary: { description: 'old', mentioned_metrics: [] },
@@ -70,6 +70,27 @@ describe('applyCategorySummaries', () => {
     ).toBeNull();
     expect(
       applyCategorySummaries(analysis, response, '1141010300', 'v2', 'older-version'),
+    ).toBeNull();
+  });
+
+  it('rejects a different summary rule version or contract type', () => {
+    expect(
+      applyCategorySummaries(
+        analysis,
+        { ...response, summary_version: 'old-rules' },
+        '1141010300',
+        'summary-rules-v1',
+        '2026.10-percentile-v3',
+      ),
+    ).toBeNull();
+    expect(
+      applyCategorySummaries(
+        analysis,
+        { ...response, contract_type: 'jeonse' },
+        '1141010300',
+        'summary-rules-v1',
+        '2026.10-percentile-v3',
+      ),
     ).toBeNull();
   });
 });
