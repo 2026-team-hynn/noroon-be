@@ -11,9 +11,11 @@ export const AI_SUMMARY_CATEGORIES = [
 export function hasRefreshedCategorySummaries(
   analysis: RegionSnapshotJson | null,
   refreshId: string,
+  expectedDataVersion: string,
 ): boolean {
   return (
     analysis?.ai_summary_refresh_id === refreshId &&
+    analysis.ai_summary_data_version === expectedDataVersion &&
     AI_SUMMARY_CATEGORIES.every((category) => {
       const item = analysis[category];
       if (!item || typeof item !== 'object' || Array.isArray(item)) return false;

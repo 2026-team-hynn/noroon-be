@@ -200,6 +200,7 @@ async function refreshAiCategorySummaries(
       !hasRefreshedCategorySummaries(
         snapshotByCode.get(region.regionCode)?.analysisSnapshot ?? null,
         refreshId,
+        expectedDataVersion,
       ),
   );
   const targetRegions = pendingRegions.slice(0, limit > 0 ? limit : pendingRegions.length);
@@ -723,13 +724,21 @@ function buildAnalysisSnapshot(
   const summaryDescriptions = buildSummaryDescriptionMap(aiSummary, existingAnalysis);
 
   return {
-    ...(aiSummary === null && existingAnalysis?.ai_summary_refresh_id
+    ...(aiSummary &&
+    typeof aiSummary.summary_version === 'string' &&
+    typeof aiSummary.data_version === 'string'
       ? {
-          ai_summary_refresh_id: existingAnalysis.ai_summary_refresh_id,
-          ai_summary_data_version: existingAnalysis.ai_summary_data_version,
-          ai_summary_refreshed_at: existingAnalysis.ai_summary_refreshed_at,
+          ai_summary_refresh_id: aiSummary.summary_version,
+          ai_summary_data_version: aiSummary.data_version,
+          ai_summary_refreshed_at: new Date().toISOString(),
         }
-      : {}),
+      : aiSummary === null && existingAnalysis?.ai_summary_refresh_id
+        ? {
+            ai_summary_refresh_id: existingAnalysis.ai_summary_refresh_id,
+            ai_summary_data_version: existingAnalysis.ai_summary_data_version,
+            ai_summary_refreshed_at: existingAnalysis.ai_summary_refreshed_at,
+          }
+        : {}),
     ...Object.fromEntries(
       ANALYSIS_SCORE_CATEGORIES.map((category) => [
         category,

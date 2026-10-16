@@ -51,7 +51,12 @@ describe('applyCategorySummaries', () => {
         data_warning: false,
       },
     });
-    expect(hasRefreshedCategorySummaries(updated, 'summary-rules-v1')).toBe(true);
+    expect(
+      hasRefreshedCategorySummaries(updated, 'summary-rules-v1', '2026.10-percentile-v3'),
+    ).toBe(true);
+    expect(
+      hasRefreshedCategorySummaries(updated, 'summary-rules-v1', '2026.10-percentile-v4'),
+    ).toBe(false);
     expect(analysis.traffic).toEqual({
       score: 50,
       summary: { description: 'old', mentioned_metrics: [] },
